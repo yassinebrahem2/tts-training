@@ -1,0 +1,8 @@
+finetuned_model/
+tts_dataset/
+voice_samples/
+best_voice_samples/
+*.wav
+venv/
+__pycache__/
+*.pyc
