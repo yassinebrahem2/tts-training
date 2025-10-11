@@ -254,31 +254,55 @@ class CoquiFineTuner:
         print("\n🧪 Testing fine-tuned model...")
         
         try:
-            from TTS.api import TTS
+            from TTS.utils.synthesizer import Synthesizer
             
-            # Find best model
-            checkpoints = list(self.output_dir.glob("**/best_model.pth"))
+            # Find the training directory
+            training_dirs = list(self.output_dir.glob("finetune_custom-*"))
+            if not training_dirs:
+                print("❌ No training directory found")
+                return
+            
+            # Get the most recent training directory
+            latest_dir = max(training_dirs, key=lambda p: p.stat().st_mtime)
+            
+            # Find best model or latest checkpoint
+            checkpoints = list(latest_dir.glob("best_model.pth"))
             if not checkpoints:
-                checkpoints = list(self.output_dir.glob("**/*.pth"))
+                checkpoints = sorted(latest_dir.glob("checkpoint_*.pth"), 
+                                   key=lambda p: int(p.stem.split('_')[1]))
+                if checkpoints:
+                    checkpoints = [checkpoints[-1]]  # Get latest checkpoint
             
             if not checkpoints:
                 print("❌ No model checkpoints found")
                 return
             
             model_path = checkpoints[0]
-            config_path = self.output_dir / "config.json"
+            config_path = latest_dir / "config.json"
+            
+            if not config_path.exists():
+                print(f"❌ Config not found at {config_path}")
+                return
             
             print(f"Loading model from: {model_path}")
             
-            tts = TTS(model_path=str(model_path), config_path=str(config_path))
+            # Use Synthesizer instead of TTS API for checkpoint loading
+            synthesizer = Synthesizer(
+                tts_checkpoint=str(model_path),
+                tts_config_path=str(config_path),
+                use_cuda=True
+            )
             
             output_path = self.output_dir / "test_output.wav"
-            tts.tts_to_file(text=test_text, file_path=str(output_path))
+            wav = synthesizer.tts(text=test_text)
+            synthesizer.save_wav(wav, str(output_path))
             
             print(f"✅ Test audio saved to: {output_path}")
             
         except Exception as e:
             print(f"❌ Error testing model: {e}")
+            import traceback
+            traceback.print_exc()
     
     def run_full_pipeline(self, preprocess=True, batch_size=32, num_epochs=1000, 
                          lr=0.00001, gpu_id=0, skip_training=False):
