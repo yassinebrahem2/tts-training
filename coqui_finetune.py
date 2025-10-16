@@ -175,7 +175,7 @@ class CoquiFineTuner:
         print(f"✅ Config saved to: {config_path}")
         return config_path
     
-    def start_training(self, config_path, pretrained_model_path, gpu_id=0):
+    def start_training(self, config_path, pretrained_model_path, gpu_id=0, continue_from_checkpoint=None):
         """Start the fine-tuning process"""
         print(f"\n🚀 Starting fine-tuning on GPU {gpu_id}...")
         print("=" * 60)
@@ -228,8 +228,24 @@ class CoquiFineTuner:
             sys.executable,
             str(train_script),
             "--config_path", str(config_path),
-            "--restore_path", str(pretrained_model_path),
         ]
+        
+        # Use continue_path if resuming from checkpoint, otherwise use restore_path
+        if continue_from_checkpoint:
+            # continue_path expects a directory, not a file
+            checkpoint_path = Path(continue_from_checkpoint)
+            if checkpoint_path.is_file():
+                # If a specific checkpoint file was provided, use its parent directory
+                continue_dir = checkpoint_path.parent
+            else:
+                continue_dir = checkpoint_path
+            
+            cmd.extend(["--continue_path", str(continue_dir)])
+            print(f"📂 Continuing from directory: {continue_dir}")
+            print(f"   (Will use latest checkpoint in this directory)")
+        else:
+            cmd.extend(["--restore_path", str(pretrained_model_path)])
+            print(f"📂 Starting from pretrained model: {pretrained_model_path}")
         
         # Set GPU
         env = os.environ.copy()
@@ -238,6 +254,7 @@ class CoquiFineTuner:
         print(f"Command: {' '.join(cmd)}")
         print("=" * 60)
         print("\n💡 Training started! Monitor with: tensorboard --logdir", self.output_dir)
+        print("💡 Monitor GPU: watch -n 1 nvidia-smi")
         print("💡 Press Ctrl+C to stop training\n")
         
         # Run training
@@ -365,6 +382,8 @@ def main():
                        help="Skip training (only setup)")
     parser.add_argument("--resume", action="store_true",
                        help="Resume training with existing config (skips config creation)")
+    parser.add_argument("--checkpoint", type=str, default=None,
+                   help="Path to checkpoint to continue training from")
     
     args = parser.parse_args()
     
@@ -385,6 +404,27 @@ def main():
         
         # Get pretrained model path
         pretrained_model_path, _ = finetuner.download_pretrained_model()
+        
+        # Determine checkpoint path
+        checkpoint_path = None
+        if args.checkpoint:
+            # Use provided checkpoint
+            checkpoint_path = Path(args.checkpoint)
+            if not checkpoint_path.exists():
+                print(f"❌ Checkpoint not found at {checkpoint_path}")
+                sys.exit(1)
+            print(f"📂 Using specified checkpoint: {checkpoint_path}")
+        else:
+            # Try to find latest checkpoint automatically
+            training_dirs = list(finetuner.output_dir.glob("finetune_custom-*"))
+            if training_dirs:
+                latest_dir = max(training_dirs, key=lambda p: p.stat().st_mtime)
+                checkpoints = sorted(latest_dir.glob("checkpoint_*.pth"), 
+                                key=lambda p: int(p.stem.split('_')[1]))
+                if checkpoints:
+                    # Get the second-to-last checkpoint (last one might be incomplete)
+                    checkpoint_path = checkpoints[-2] if len(checkpoints) > 1 else checkpoints[-1]
+                    print(f"📂 Auto-detected checkpoint: {checkpoint_path}")
         
         # Use existing config from the most recent training directory
         training_dirs = list(finetuner.output_dir.glob("finetune_custom-*"))
@@ -427,7 +467,8 @@ def main():
         with open(config_path, 'w', encoding='utf-8') as f:
             json.dump(config, f, indent=2)
                 
-        finetuner.start_training(config_path, pretrained_model_path, args.gpu)
+        finetuner.start_training(config_path, pretrained_model_path, args.gpu, 
+                                continue_from_checkpoint=checkpoint_path)
     else:
         # Run full pipeline
         finetuner.run_full_pipeline(
