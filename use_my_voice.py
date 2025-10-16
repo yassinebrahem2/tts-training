@@ -18,7 +18,7 @@ This is absolutely amazing!
 print("Generating speech with your voice...")
 tts.tts_to_file(
     text=text.strip(),
-    speaker_wav="tts_dataset\wavs\audio_00000.wav",  # Your voice sample
+    speaker_wav="tts_dataset/wavs/audio_00000.wav",  # Your voice sample
     language="en",
     file_path="my_voice_output.wav"
 )
@@ -26,4 +26,4 @@ tts.tts_to_file(
 print("✅ Done! Check: my_voice_output.wav")
 
 # Want to try different voice samples? Use any file from:
-# tts_dataset\wavs/
+# tts_dataset/wavs/
