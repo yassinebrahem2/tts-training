@@ -1,0 +1,19 @@
+{
+  "transcription_engine": "whisperx",
+  "whisper_model_size": "base",
+  "demo_mode": false,
+  "demo_length_minutes": 10,
+  "min_phrase_length_ms": 1500,
+  "max_phrase_length_ms": 12000,
+  "min_pause_for_split_sec": 0.3,
+  "start_padding_ms": 50,
+  "end_padding_ms": 50,
+  "silence_thresh_db": -60,
+  "min_silence_len_ms": 20,
+  "whisperx": {
+    "alignment_mode": "word",
+    "language": "en",
+    "compute_type": "auto"
+  }
+}
+

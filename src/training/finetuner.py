@@ -1,0 +1,380 @@
+"""Fine-tuning functionality for Coqui TTS models"""
+
+import os
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional, Tuple
+
+
+class CoquiFineTuner:
+    """Fine-tune Coqui TTS models on custom datasets"""
+    
+    def __init__(self, dataset_path: str, output_dir: str, pretrained_model: str = "tts_models/en/ljspeech/vits"):
+        self.dataset_path = Path(dataset_path)
+        self.output_dir = Path(output_dir)
+        self.pretrained_model = pretrained_model
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        
+    def validate_dataset(self) -> Tuple[int, int]:
+        """Validate dataset structure and files"""
+        print("🔍 Validating dataset...")
+        
+        wavs_dir = self.dataset_path / "wavs"
+        metadata_file = self.dataset_path / "metadata.csv"
+        
+        if not wavs_dir.exists():
+            raise FileNotFoundError(f"wavs directory not found at {wavs_dir}")
+        
+        if not metadata_file.exists():
+            raise FileNotFoundError(f"metadata.csv not found at {metadata_file}")
+        
+        # Count audio files
+        audio_files = list(wavs_dir.glob("*.wav"))
+        print(f"✅ Found {len(audio_files)} audio files")
+        
+        # Validate metadata
+        with open(metadata_file, 'r', encoding='utf-8') as f:
+            lines = f.readlines()
+        print(f"✅ Found {len(lines)} entries in metadata.csv")
+        
+        if len(lines) == 0:
+            raise ValueError("metadata.csv is empty!")
+        
+        return len(audio_files), len(lines)
+    
+    def preprocess_audio(self, target_sr: int = 22050) -> None:
+        """Normalize and resample audio files"""
+        print(f"\n🎵 Preprocessing audio (target sample rate: {target_sr} Hz)...")
+        
+        try:
+            import librosa
+            import soundfile as sf
+            import numpy as np
+        except ImportError:
+            print("⚠️  librosa not installed. Skipping audio preprocessing.")
+            print("   Install with: pip install librosa soundfile")
+            return
+        
+        wavs_dir = self.dataset_path / "wavs"
+        processed_dir = self.dataset_path / "wavs_processed"
+        processed_dir.mkdir(exist_ok=True)
+        
+        audio_files = list(wavs_dir.glob("*.wav"))
+        
+        for i, audio_file in enumerate(audio_files):
+            if i % 100 == 0:
+                print(f"   Processing {i}/{len(audio_files)}...")
+            
+            try:
+                # Load audio
+                y, sr = librosa.load(audio_file, sr=target_sr, mono=True)
+                
+                # Normalize
+                y = y / np.max(np.abs(y)) * 0.95
+                
+                # Trim silence
+                y, _ = librosa.effects.trim(y, top_db=20)
+                
+                # Save
+                output_path = processed_dir / audio_file.name
+                sf.write(output_path, y, target_sr)
+                
+            except Exception as e:
+                print(f"   ⚠️  Error processing {audio_file.name}: {e}")
+        
+        # Update metadata to point to processed files
+        metadata_file = self.dataset_path / "metadata.csv"
+        with open(metadata_file, 'r', encoding='utf-8') as f:
+            lines = f.readlines()
+        
+        new_lines = []
+        for line in lines:
+            new_line = line.replace('wavs/', 'wavs_processed/')
+            new_lines.append(new_line)
+        
+        with open(metadata_file, 'w', encoding='utf-8') as f:
+            f.writelines(new_lines)
+        
+        print(f"✅ Processed {len(audio_files)} audio files")
+    
+    def download_pretrained_model(self) -> Tuple[str, str]:
+        """Download pretrained model"""
+        print(f"\n📥 Downloading pretrained model: {self.pretrained_model}")
+        
+        try:
+            from TTS.utils.manage import ModelManager
+            manager = ModelManager()
+            model_path, config_path, _ = manager.download_model(self.pretrained_model)
+            print(f"✅ Model downloaded to: {model_path}")
+            return model_path, config_path
+        except Exception as e:
+            print(f"❌ Error downloading model: {e}")
+            sys.exit(1)
+    
+    def create_config(
+        self, 
+        pretrained_config_path: str, 
+        batch_size: int = 32, 
+        num_epochs: int = 1000, 
+        lr: float = 0.00001
+    ) -> Path:
+        """Create fine-tuning configuration"""
+        print("\n⚙️  Creating fine-tuning configuration...")
+        
+        # Load pretrained config as base
+        with open(pretrained_config_path, 'r', encoding='utf-8') as f:
+            config = json.load(f)
+        # Clean base config
+        config.pop('lr_disc', None)
+        
+        # Update for fine-tuning
+        config.update({
+            "run_name": "finetune_custom",
+            "run_description": "Fine-tuning on custom dataset",
+            "output_path": str(self.output_dir),
+            "phoneme_cache_path": str(self.output_dir / "phoneme_cache"),
+            "compute_input_seq_cache": True,
+            "datasets": [{
+                "name": "custom_dataset",
+                "path": str(self.dataset_path) + "/",
+                "meta_file_train": "metadata.csv",
+                "meta_file_val": "metadata.csv",
+                "language": "en",
+                "formatter": "ljspeech"
+            }],
+            "batch_size": batch_size,
+            "batch_group_size": 1,
+            "train_batch_size": batch_size,
+            "eval_batch_size": max(8, batch_size // 2),
+            "num_loader_workers": 4,
+            "num_epochs": num_epochs,
+            "epochs": num_epochs,
+            "lr": lr,
+            "lr_scheduler": "ExponentialLR",
+            "lr_decay": 0.999,
+            "print_step": 25,
+            "save_step": 1000,
+            "save_n_checkpoints": 5,
+            "save_best_after": 1000,
+            "mixed_precision": True,
+            "run_eval": True,
+            "test_delay_epochs": 0,
+            "audio": config.get("audio", {}),
+            "use_speaker_embedding": False,
+            "use_d_vector_file": False,
+            "d_vector_dim": 0,
+            "lr_gen": 0.0001
+        })
+        
+        # Ensure audio config has required fields
+        if "audio" not in config or not config["audio"]:
+            config["audio"] = {
+                "sample_rate": 22050,
+                "max_wav_value": 32768.0,
+            }
+            
+        config_path = self.output_dir / "config.json"
+        with open(config_path, 'w') as f:
+            json.dump(config, f, indent=2)
+        print(f"✅ Config saved to: {config_path}")
+        return config_path
+    
+    def start_training(
+        self, 
+        config_path: str, 
+        pretrained_model_path: str, 
+        gpu_id: int = 0, 
+        continue_from_checkpoint: Optional[str] = None
+    ) -> None:
+        """Start the fine-tuning process"""
+        print(f"\n🚀 Starting fine-tuning on GPU {gpu_id}...")
+        print("=" * 60)
+        
+        # Clean the config file
+        print("Cleaning config file...")
+        with open(config_path, 'r', encoding='utf-8') as f:
+            config = json.load(f)
+            
+        # Remove problematic fields
+        problematic_fields = [
+            'lr_disc',
+            'model_args',
+            'discriminator',
+            'model_params',
+            'disc_scheduler_params',
+            'disc_optimizer_params',
+        ]
+        
+        for field in problematic_fields:
+            config.pop(field, None)
+            
+        # Also clean nested model parameters if they exist
+        if 'model' in config:
+            if isinstance(config['model'], dict):
+                for field in problematic_fields:
+                    config['model'].pop(field, None)
+            
+        # Save cleaned config
+        with open(config_path, 'w', encoding='utf-8') as f:
+            json.dump(config, f, indent=2)
+        
+        # Check if TTS is installed
+        try:
+            import TTS
+            tts_path = Path(TTS.__file__).parent.parent
+        except ImportError:
+            print("❌ TTS not installed. Install with: pip install TTS")
+            sys.exit(1)
+        
+        train_script = tts_path / "TTS" / "bin" / "train_tts.py"
+        
+        if not train_script.exists():
+            print(f"❌ Training script not found at {train_script}")
+            print("   Try installing from source: git clone https://github.com/coqui-ai/TTS && cd TTS && pip install -e .")
+            sys.exit(1)
+        
+        # Build command
+        cmd = [
+            sys.executable,
+            str(train_script),
+            "--config_path", str(config_path),
+        ]
+        
+        # Use continue_path if resuming from checkpoint
+        if continue_from_checkpoint:
+            checkpoint_path = Path(continue_from_checkpoint)
+            if checkpoint_path.is_file():
+                continue_dir = checkpoint_path.parent
+            else:
+                continue_dir = checkpoint_path
+            
+            cmd.extend(["--continue_path", str(continue_dir)])
+            print(f"📂 Continuing from directory: {continue_dir}")
+            print(f"   (Will use latest checkpoint in this directory)")
+            print(f"   ⚙️  Epoch tracking: TTS will automatically resume from saved epoch count")
+        else:
+            cmd.extend(["--restore_path", str(pretrained_model_path)])
+            print(f"📂 Starting from pretrained model: {pretrained_model_path}")
+        
+        # Set GPU
+        env = os.environ.copy()
+        env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
+        
+        print(f"Command: {' '.join(cmd)}")
+        print("=" * 60)
+        print("\n💡 Training started! Monitor with: tensorboard --logdir", self.output_dir)
+        print("💡 Monitor GPU: watch -n 1 nvidia-smi")
+        print("💡 Press Ctrl+C to stop training\n")
+        
+        # Run training
+        try:
+            subprocess.run(cmd, env=env, check=True)
+        except KeyboardInterrupt:
+            print("\n\n⚠️  Training interrupted by user")
+        except subprocess.CalledProcessError as e:
+            print(f"\n❌ Training failed with error code {e.returncode}")
+            sys.exit(1)
+    
+    def test_model(self, test_text: str = "Hello, this is a test of the fine-tuned model.") -> None:
+        """Test the trained model"""
+        print("\n🧪 Testing fine-tuned model...")
+        
+        try:
+            from TTS.utils.synthesizer import Synthesizer
+            
+            # Find the training directory
+            training_dirs = list(self.output_dir.glob("finetune_custom-*"))
+            if not training_dirs:
+                print("❌ No training directory found")
+                return
+            
+            # Get the most recent training directory
+            latest_dir = max(training_dirs, key=lambda p: p.stat().st_mtime)
+            
+            # Find best model or latest checkpoint
+            checkpoints = list(latest_dir.glob("best_model.pth"))
+            if not checkpoints:
+                checkpoints = sorted(
+                    latest_dir.glob("checkpoint_*.pth"), 
+                    key=lambda p: int(p.stem.split('_')[1])
+                )
+                if checkpoints:
+                    checkpoints = [checkpoints[-1]]
+            
+            if not checkpoints:
+                print("❌ No model checkpoints found")
+                return
+            
+            model_path = checkpoints[0]
+            config_path = latest_dir / "config.json"
+            
+            if not config_path.exists():
+                print(f"❌ Config not found at {config_path}")
+                return
+            
+            print(f"Loading model from: {model_path}")
+            
+            # Use Synthesizer instead of TTS API for checkpoint loading
+            synthesizer = Synthesizer(
+                tts_checkpoint=str(model_path),
+                tts_config_path=str(config_path),
+                use_cuda=True
+            )
+            
+            output_path = self.output_dir / "test_output.wav"
+            wav = synthesizer.tts(text=test_text)
+            synthesizer.save_wav(wav, str(output_path))
+            
+            print(f"✅ Test audio saved to: {output_path}")
+            
+        except Exception as e:
+            print(f"❌ Error testing model: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def run_full_pipeline(
+        self, 
+        preprocess: bool = True, 
+        batch_size: int = 32, 
+        num_epochs: int = 1000, 
+        lr: float = 0.00001, 
+        gpu_id: int = 0, 
+        skip_training: bool = False
+    ) -> None:
+        """Run the complete fine-tuning pipeline"""
+        print("=" * 60)
+        print("🎤 COQUI TTS FINE-TUNING PIPELINE")
+        print("=" * 60)
+        
+        # Step 1: Validate dataset
+        self.validate_dataset()
+        
+        # Step 2: Preprocess audio (optional)
+        if preprocess:
+            self.preprocess_audio()
+        
+        # Step 3: Download pretrained model
+        pretrained_model_path, pretrained_config_path = self.download_pretrained_model()
+        
+        # Step 4: Create config
+        config_path = self.create_config(pretrained_config_path, batch_size, num_epochs, lr)
+        
+        # Step 5: Start training
+        if not skip_training:
+            self.start_training(config_path, pretrained_model_path, gpu_id)
+            
+            # Step 6: Test model
+            self.test_model()
+        else:
+            print("\n⏭️  Skipping training (--skip-training flag set)")
+            print(f"   To train, run: python scripts/train.py --dataset {self.dataset_path} --output {self.output_dir} --resume")
+        
+        print("\n" + "=" * 60)
+        print("✅ PIPELINE COMPLETE!")
+        print("=" * 60)
+        print(f"\n📁 Output directory: {self.output_dir}")
+        print(f"📊 Monitor training: tensorboard --logdir {self.output_dir}")
+        print(f"🎵 Test audio: {self.output_dir}/test_output.wav")
+

@@ -1,8 +1,61 @@
+# Virtual environment
+venv/
+env/
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Data directories (all audio files)
+data/
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+
+# Model directories
+models/
 finetuned_model/
+
+# Output directories
+outputs/
+*.wav
+downloaded_audio.wav
+my_voice_output.wav
+
+# Dataset directories (old structure - to be migrated)
 tts_dataset/
 voice_samples/
 best_voice_samples/
-*.wav
-venv/
-__pycache__/
-*.pyc
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+*.txt.log
+
+# Checkpoints and cache
+*.pth
+*.ckpt
+phoneme_cache/
+*.cache
+
+# Temporary files
+*.tmp
+*.temp
+disk-snapshot.json
