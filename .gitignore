@@ -11,7 +11,9 @@ __pycache__/
 .Python
 
 # Data directories (all audio files)
-data/
+# Ignore all contents in data directory but keep the structure
+data/**/*
+!data/**/.gitkeep
 *.wav
 *.mp3
 *.flac
