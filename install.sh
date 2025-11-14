@@ -1,10 +1,10 @@
 #!/bin/bash
 
-# Install CUDA 12.1-enabled PyTorch (more stable, compatible with WhisperX)
-pip install torch==2.5.1 torchaudio==2.5.1 torchvision --index-url https://download.pytorch.org/whl/cu121
-
-# Install WhisperX
+# Install WhisperX (which will install its required PyTorch 2.8.0)
 pip install whisperx
+
+# Fix torchvision compatibility
+pip install torchvision --upgrade
 
 # Install remaining requirements
 pip install -r requirements.txt
