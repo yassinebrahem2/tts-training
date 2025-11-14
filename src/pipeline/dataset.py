@@ -910,9 +910,11 @@ def prepare_dataset(
             saved_files.append(str(filepath))
             
             # Save metadata (filename|transcription|transcription) - 3-column format for Coqui TTS
+            # LJSpeech format expects filename WITHOUT .wav extension
+            filename_without_ext = f"audio_{i:05d}"
             text = chunk_data["text"].replace("|", " ").replace("\n", " ")
             text = " ".join(text.split())  # Normalize whitespace
-            f.write(f"{filename}|{text}|{text}\n")
+            f.write(f"{filename_without_ext}|{text}|{text}\n")
     
     # Print summary
     avg_duration = sum(c["duration"] for c in chunks_data) / len(chunks_data) / 1000 if chunks_data else 0
