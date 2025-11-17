@@ -35,6 +35,9 @@ tts_dataset/
 voice_samples/
 best_voice_samples/
 
+# Backup directory
+backup/
+
 # IDE
 .vscode/
 .idea/
