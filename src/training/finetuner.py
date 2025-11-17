@@ -192,6 +192,47 @@ class CoquiFineTuner:
         print(f"\n🚀 Starting fine-tuning on GPU {gpu_id}...")
         print("=" * 60)
         
+        # Validate checkpoint if provided
+        if continue_from_checkpoint:
+            checkpoint_path = Path(continue_from_checkpoint)
+            if checkpoint_path.is_file():
+                # Validate the checkpoint file
+                import torch
+                try:
+                    torch.load(str(checkpoint_path), map_location='cpu', weights_only=False)
+                    print(f"✅ Checkpoint validated: {checkpoint_path.name}")
+                except Exception as e:
+                    print(f"❌ Checkpoint corrupted: {checkpoint_path.name}")
+                    print(f"   Error: {e}")
+                    print("   Looking for alternative checkpoint...")
+                    
+                    # Find next valid checkpoint
+                    checkpoint_dir = checkpoint_path.parent
+                    all_checkpoints = sorted(
+                        checkpoint_dir.glob("checkpoint_*.pth"),
+                        key=lambda p: int(p.stem.split('_')[1]),
+                        reverse=True
+                    )
+                    
+                    valid_checkpoint = None
+                    for ckpt in all_checkpoints:
+                        if ckpt == checkpoint_path:
+                            continue  # Skip the corrupted one
+                        try:
+                            torch.load(str(ckpt), map_location='cpu', weights_only=False)
+                            valid_checkpoint = ckpt
+                            break
+                        except Exception:
+                            print(f"⚠️  Skipping corrupted: {ckpt.name}")
+                            continue
+                    
+                    if valid_checkpoint:
+                        print(f"✅ Using valid checkpoint: {valid_checkpoint.name}")
+                        continue_from_checkpoint = str(valid_checkpoint)
+                    else:
+                        print("❌ No valid checkpoints found. Starting from pretrained model.")
+                        continue_from_checkpoint = None
+        
         # Clean the config file
         print("Cleaning config file...")
         with open(config_path, 'r', encoding='utf-8') as f:
@@ -199,7 +240,6 @@ class CoquiFineTuner:
             
         # Remove problematic fields
         problematic_fields = [
-            'lr_disc',
             'model_args',
             'discriminator',
             'model_params',
@@ -245,15 +285,38 @@ class CoquiFineTuner:
         # Use continue_path if resuming from checkpoint
         if continue_from_checkpoint:
             checkpoint_path = Path(continue_from_checkpoint)
-            if checkpoint_path.is_file():
-                continue_dir = checkpoint_path.parent
-            else:
-                continue_dir = checkpoint_path
             
-            cmd.extend(["--continue_path", str(continue_dir)])
-            print(f"📂 Continuing from directory: {continue_dir}")
-            print(f"   (Will use latest checkpoint in this directory)")
-            print(f"   ⚙️  Epoch tracking: TTS will automatically resume from saved epoch count")
+            if checkpoint_path.is_file():
+                # Specific checkpoint file provided - delete any newer checkpoints to force TTS to use this one
+                continue_dir = checkpoint_path.parent
+                all_checkpoints = sorted(
+                    continue_dir.glob("checkpoint_*.pth"),
+                    key=lambda p: int(p.stem.split('_')[1])
+                )
+                
+                target_step = int(checkpoint_path.stem.split('_')[1])
+                
+                # Delete any checkpoints newer than the target
+                deleted_count = 0
+                for ckpt in all_checkpoints:
+                    ckpt_step = int(ckpt.stem.split('_')[1])
+                    if ckpt_step > target_step:
+                        print(f"🗑️  Deleting newer checkpoint: {ckpt.name} (likely corrupted)")
+                        ckpt.unlink()
+                        deleted_count += 1
+                
+                if deleted_count > 0:
+                    print(f"✅ Deleted {deleted_count} checkpoint(s) newer than {checkpoint_path.name}")
+                
+                # Now use continue_path - it will find our desired checkpoint as the latest
+                cmd.extend(["--continue_path", str(continue_dir)])
+                print(f"📂 Continuing from checkpoint: {checkpoint_path.name}")
+                print(f"   ⚙️  TTS will resume from this checkpoint")
+            else:
+                # Directory passed - use it directly (TTS will pick latest)
+                cmd.extend(["--continue_path", str(checkpoint_path)])
+                print(f"📂 Continuing from directory: {checkpoint_path}")
+                print(f"   ⚠️  TTS will auto-select latest checkpoint")
         else:
             cmd.extend(["--restore_path", str(pretrained_model_path)])
             print(f"📂 Starting from pretrained model: {pretrained_model_path}")
@@ -271,6 +334,7 @@ class CoquiFineTuner:
         # Run training
         try:
             subprocess.run(cmd, env=env, check=True)
+                
         except KeyboardInterrupt:
             print("\n\n⚠️  Training interrupted by user")
         except subprocess.CalledProcessError as e:

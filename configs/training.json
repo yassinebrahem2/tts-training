@@ -1,7 +1,7 @@
 {
   "pretrained_model": "tts_models/en/ljspeech/vits",
-  "batch_size": 32,
-  "num_epochs": 1000,
+  "batch_size": 8,
+  "num_epochs": 150,
   "learning_rate": 0.00001,
   "gpu_id": 0,
   "preprocess_audio": true
