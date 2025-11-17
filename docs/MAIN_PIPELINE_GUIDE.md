@@ -9,6 +9,16 @@
 
 ## Quick Start
 
+### Multi-Video Processing
+
+The pipeline supports downloading and processing multiple YouTube videos in a single run. Each video:
+- Is downloaded with its original YouTube title as the filename
+- Is processed separately through transcription and segmentation
+- Has its segments merged into a single combined dataset
+- All segments are numbered sequentially across all videos
+
+Simply add multiple URLs to the `youtube_urls` array in `configs/pipeline.json` or use the `--urls` flag.
+
 ### First Time Training
 
 ```bash
@@ -43,15 +53,19 @@ The script will detect existing checkpoints and ask if you want to resume. If yo
 ### `configs/pipeline.json` - Pipeline Settings
 ```json
 {
-  "youtube_url": "https://www.youtube.com/watch?v=YOUR_VIDEO_ID",
-  "raw_audio_path": "data/raw/downloaded_audio.wav",
+  "youtube_urls": [
+    "https://youtu.be/VIDEO_ID_1",
+    "https://youtu.be/VIDEO_ID_2"
+  ],
+  "raw_audio_dir": "data/raw",
   "dataset_path": "data/datasets/my_dataset",
   "output_model_dir": "models/finetuned",
   "auto_resume_training": false
 }
 ```
 
-- `youtube_url` - YouTube video URL (can override with `--url` flag)
+- `youtube_urls` - Array of YouTube video URLs (can override with `--url` or `--urls` flags)
+- `raw_audio_dir` - Directory where downloaded audio files are stored (each video keeps its original name)
 - `auto_resume_training` - If true, automatically resume from checkpoint without asking
 
 ### `configs/dataset.json` - Dataset Preparation
@@ -94,7 +108,8 @@ The script will detect existing checkpoints and ask if you want to resume. If yo
 python main.py [OPTIONS]
 
 Options:
-  --url URL              Override YouTube URL from config
+  --url URL              Override single YouTube URL from config
+  --urls URL1 URL2 ...   Override with multiple YouTube URLs from config
   --skip-download        Skip YouTube download step
   --skip-prepare         Skip dataset preparation step
   --skip-train           Skip training (prepare only)
@@ -114,13 +129,17 @@ python main.py --skip-download --skip-prepare
 
 ### Use Different YouTube URL
 ```bash
+# Single video
 python main.py --url "https://www.youtube.com/watch?v=NEW_VIDEO_ID"
+
+# Multiple videos
+python main.py --urls "https://youtu.be/VIDEO1" "https://youtu.be/VIDEO2" "https://youtu.be/VIDEO3"
 ```
 
 ### Force Reprocess Everything
 ```bash
 # Delete old data
-rm -rf data/raw/downloaded_audio.wav
+rm -rf data/raw/*.wav
 rm -rf data/datasets/my_dataset
 
 # Run pipeline

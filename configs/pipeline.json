@@ -1,6 +1,9 @@
 {
-  "youtube_url": "https://youtu.be/cSE9X9lAf0I",
-  "raw_audio_path": "data/raw/downloaded_audio.wav",
+  "youtube_urls": [
+    "https://youtu.be/cSE9X9lAf0I",
+    "https://youtu.be/01JQXdfPzO4"
+  ],
+  "raw_audio_dir": "data/raw",
   "dataset_path": "data/datasets/my_dataset",
   "output_model_dir": "models/finetuned",
   "auto_resume_training": false

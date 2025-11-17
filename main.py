@@ -12,7 +12,7 @@ from pathlib import Path
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))
 
-from src.pipeline.download import download_youtube_audio
+from src.pipeline.download import download_youtube_audio, download_multiple_youtube_audios
 from src.pipeline.dataset import prepare_dataset
 from src.training.finetuner import CoquiFineTuner
 from src.utils.audio_verification import verify_dataset_silence, remove_failed_segments
@@ -44,23 +44,45 @@ def ask_yes_no(question: str, default: bool = False) -> bool:
 
 
 def find_latest_checkpoint(output_dir: Path) -> Path:
-    """Find the latest checkpoint in output directory"""
+    """
+    Find the latest valid checkpoint in output directory.
+    Prefers second-to-last checkpoint (assumes last one might be corrupted from interruption).
+    """
     training_dirs = list(output_dir.glob("finetune_custom-*"))
     if not training_dirs:
         return None
     
     latest_dir = max(training_dirs, key=lambda p: p.stat().st_mtime)
-    checkpoints = sorted(
-        latest_dir.glob("checkpoint_*.pth"),
-        key=lambda p: int(p.stem.split('_')[1])
-    )
     
-    if not checkpoints:
+    # Filter for valid checkpoint files only (checkpoint_NNNN.pth)
+    all_checkpoint_files = list(latest_dir.glob("checkpoint_*.pth"))
+    valid_checkpoints = []
+    
+    for ckpt in all_checkpoint_files:
+        try:
+            # Validate format: checkpoint_NNNN.pth (no double extensions)
+            if ckpt.name.count('.') == 1:
+                step = int(ckpt.stem.split('_')[1])
+                valid_checkpoints.append(ckpt)
+        except (ValueError, IndexError):
+            print(f"⚠️  Skipping invalid checkpoint file: {ckpt.name}")
+            continue
+    
+    if not valid_checkpoints:
         return None
     
-    # Use second-to-last checkpoint (last one might be corrupt from interruption)
-    checkpoint = checkpoints[-2] if len(checkpoints) > 1 else checkpoints[-1]
-    return checkpoint
+    # Sort by step number
+    checkpoints = sorted(valid_checkpoints, key=lambda p: int(p.stem.split('_')[1]))
+    
+    # Prefer second-to-last checkpoint (last one might be corrupted from interruption)
+    # Only use the last checkpoint if it's the only one available
+    if len(checkpoints) > 1:
+        preferred_checkpoint = checkpoints[-2]  # Second-to-last
+        print(f"💡 Using second-to-last checkpoint (last one may be corrupted from interruption)")
+        return preferred_checkpoint
+    else:
+        # Only one checkpoint available, use it
+        return checkpoints[0]
 
 
 def main():
@@ -71,6 +93,12 @@ def main():
         "--url",
         type=str,
         help="YouTube URL (overrides config)"
+    )
+    parser.add_argument(
+        "--urls",
+        nargs="+",
+        type=str,
+        help="Multiple YouTube URLs (overrides config)"
     )
     parser.add_argument(
         "--skip-download",
@@ -102,17 +130,34 @@ def main():
     
     print("✅ Configurations loaded")
     
-    # Get YouTube URL (CLI arg overrides config)
-    youtube_url = args.url or pipeline_config["youtube_url"]
-    if youtube_url == "https://www.youtube.com/watch?v=YOUR_VIDEO_ID":
+    # Get YouTube URLs (CLI args override config)
+    if args.urls:
+        youtube_urls = args.urls
+    elif args.url:
+        youtube_urls = [args.url]
+    else:
+        youtube_urls = pipeline_config.get("youtube_urls", [])
+    
+    if not youtube_urls:
+        print("\n❌ No YouTube URLs provided!")
+        print("   Add 'youtube_urls' to configs/pipeline.json")
+        print("   or provide --url or --urls arguments")
+        sys.exit(1)
+    
+    # Check for placeholder URLs
+    placeholder_urls = [
+        "https://www.youtube.com/watch?v=YOUR_VIDEO_ID",
+        "https://youtu.be/YOUR_VIDEO_ID"
+    ]
+    if any(url in placeholder_urls for url in youtube_urls):
         print("\n⚠️  WARNING: Using default/example YouTube URL!")
-        print("   Please update 'youtube_url' in configs/pipeline.json")
-        print("   or provide --url argument")
+        print("   Please update 'youtube_urls' in configs/pipeline.json")
+        print("   or provide --url/--urls arguments")
         if not ask_yes_no("\nContinue anyway?", default=False):
             print("Exiting...")
             sys.exit(0)
     
-    raw_audio_path = Path(pipeline_config["raw_audio_path"])
+    raw_audio_dir = Path(pipeline_config.get("raw_audio_dir", "data/raw"))
     dataset_path = Path(pipeline_config["dataset_path"])
     output_model_dir = Path(pipeline_config["output_model_dir"])
     
@@ -120,27 +165,39 @@ def main():
     # STEP 1: DOWNLOAD AUDIO
     # ========================================================================
     
+    audio_files = []
+    
     if not args.skip_download:
         print("\n" + "=" * 70)
         print("STEP 1: DOWNLOAD AUDIO")
         print("=" * 70)
+        print(f"📥 Videos to process: {len(youtube_urls)}")
         
-        if raw_audio_path.exists():
-            file_size = raw_audio_path.stat().st_size / (1024 * 1024)
-            print(f"✓ Audio file already exists: {raw_audio_path} ({file_size:.1f} MB)")
+        # Download all videos
+        audio_files = download_multiple_youtube_audios(youtube_urls, str(raw_audio_dir))
+        
+        if not audio_files:
+            print("\n❌ No audio files were downloaded!")
+            sys.exit(1)
             
-            if not ask_yes_no("Download again?", default=False):
-                print("Skipping download...")
-            else:
-                raw_audio_path.unlink()
-                download_youtube_audio(youtube_url, str(raw_audio_path))
-        else:
-            download_youtube_audio(youtube_url, str(raw_audio_path))
+        print(f"\n✅ Downloaded {len(audio_files)} audio file(s)")
+        for audio_file in audio_files:
+            print(f"   • {audio_file}")
     else:
         print("\n⏭️  Skipping download step (--skip-download)")
-        if not raw_audio_path.exists():
-            print(f"❌ Audio file not found: {raw_audio_path}")
-            print("   Remove --skip-download flag or provide audio file")
+        # Find existing audio files in raw_audio_dir
+        if raw_audio_dir.exists():
+            audio_files = [str(f) for f in raw_audio_dir.glob("*.wav")]
+            if not audio_files:
+                print(f"❌ No audio files found in: {raw_audio_dir}")
+                print("   Remove --skip-download flag or provide audio files")
+                sys.exit(1)
+            print(f"✓ Found {len(audio_files)} existing audio file(s):")
+            for audio_file in audio_files:
+                print(f"   • {audio_file}")
+        else:
+            print(f"❌ Audio directory not found: {raw_audio_dir}")
+            print("   Remove --skip-download flag or create directory with audio files")
             sys.exit(1)
     
     # ========================================================================
@@ -159,15 +216,21 @@ def main():
             wavs_dir = dataset_path / "wavs"
             
             if metadata_file.exists() and wavs_dir.exists():
-                audio_files = list(wavs_dir.glob("*.wav"))
+                audio_count = len(list(wavs_dir.glob("*.wav")))
                 print(f"✓ Dataset already exists: {dataset_path}")
-                print(f"  Files: {len(audio_files)} audio files")
+                print(f"  Files: {audio_count} audio files")
                 
-                # Check if source audio is newer than dataset
+                # Check if any source audio is newer than dataset
                 dataset_time = metadata_file.stat().st_mtime
-                audio_time = raw_audio_path.stat().st_mtime
+                newer_audio = False
+                for audio_file in audio_files:
+                    if Path(audio_file).exists():
+                        audio_time = Path(audio_file).stat().st_mtime
+                        if audio_time > dataset_time:
+                            newer_audio = True
+                            break
                 
-                if audio_time > dataset_time:
+                if newer_audio:
                     print("⚠️  Source audio is newer than dataset!")
                     should_prepare = ask_yes_no("Reprocess dataset?", default=True)
                 else:
@@ -179,105 +242,186 @@ def main():
                     shutil.rmtree(dataset_path)
         
         if should_prepare:
-            print(f"\n📊 Preparing dataset from: {raw_audio_path}")
+            print(f"\n📊 Processing {len(audio_files)} audio file(s)")
             print(f"   Output directory: {dataset_path}")
             print(f"   Using config: configs/dataset.json")
             
-            try:
-                # Unpack config parameters
-                prepare_dataset(
-                    input_audio_file=str(raw_audio_path),
-                    dataset_dir=str(dataset_path),
-                    whisper_model_size=dataset_config.get("whisper_model_size", "base"),
-                    demo_mode=dataset_config.get("demo_mode", False),
-                    demo_length_minutes=dataset_config.get("demo_length_minutes", 20),
-                    min_phrase_length_ms=dataset_config.get("min_phrase_length_ms", 1500),
-                    max_phrase_length_ms=dataset_config.get("max_phrase_length_ms", 12000),
-                    min_pause_for_split_sec=dataset_config.get("min_pause_for_split_sec", 0.3),
-                    start_padding_ms=dataset_config.get("start_padding_ms", 50),
-                    end_padding_ms=dataset_config.get("end_padding_ms", 50),
-                    silence_thresh_db=dataset_config.get("silence_thresh_db", -40),
-                    min_silence_len_ms=dataset_config.get("min_silence_len_ms", 50),
-                    transcription_engine=dataset_config.get("transcription_engine", "whisperx"),
-                    whisperx_language=dataset_config.get("whisperx", {}).get("language", "en"),
-                    whisperx_alignment_mode=dataset_config.get("whisperx", {}).get("alignment_mode", "word"),
-                    whisperx_compute_type=dataset_config.get("whisperx", {}).get("compute_type", "auto")
-                )
-                print("\n✅ Dataset preparation complete!")
+            # Create dataset directory
+            dataset_path.mkdir(parents=True, exist_ok=True)
+            
+            # Process each audio file
+            all_segments = []
+            segment_offset = 0
+            
+            for idx, audio_file in enumerate(audio_files, 1):
+                print(f"\n{'='*70}")
+                print(f"Processing audio {idx}/{len(audio_files)}: {Path(audio_file).name}")
+                print(f"{'='*70}")
                 
-                # Automatic verification and cleanup
-                print("\n" + "=" * 70)
-                print("VERIFYING DATASET QUALITY")
-                print("=" * 70)
-                
-                print("\n🔍 Running silence verification...")
-                verification_stats = verify_dataset_silence(
-                    dataset_dir=dataset_path,
-                    silence_thresh_db=dataset_config.get("silence_thresh_db", -60),
-                    min_silence_len_ms=dataset_config.get("min_silence_len_ms", 20),
-                    min_expected_silence_ms=50
-                )
-                
-                # Display verification results
-                print(f"\n📊 Verification Results:")
-                print(f"   Total files: {verification_stats['checked_files']}")
-                print(f"   Passed: {verification_stats['passed']}")
-                print(f"   Failed: {verification_stats['failed']}")
-                print(f"   Pass rate: {verification_stats['pass_rate']:.1f}%")
-                
-                # Handle failed segments
-                if verification_stats['failed'] > 0:
-                    print(f"\n⚠️  Found {verification_stats['failed']} segments with inadequate silence")
+                try:
+                    # Create temporary dataset for this audio file
+                    temp_dataset_dir = dataset_path / f"temp_{idx}"
                     
-                    # Show first few failures
-                    failures = [r for r in verification_stats['results'] if not r['meets_minimum']]
-                    print("\n   Examples:")
-                    for result in failures[:5]:
-                        issues = ", ".join(result.get("issues", []))
-                        print(f"   • {result['file']}: {issues}")
+                    # Unpack config parameters and process
+                    prepare_dataset(
+                        input_audio_file=str(audio_file),
+                        dataset_dir=str(temp_dataset_dir),
+                        whisper_model_size=dataset_config.get("whisper_model_size", "base"),
+                        demo_mode=dataset_config.get("demo_mode", False),
+                        demo_length_minutes=dataset_config.get("demo_length_minutes", 20),
+                        min_phrase_length_ms=dataset_config.get("min_phrase_length_ms", 1500),
+                        max_phrase_length_ms=dataset_config.get("max_phrase_length_ms", 12000),
+                        min_pause_for_split_sec=dataset_config.get("min_pause_for_split_sec", 0.3),
+                        start_padding_ms=dataset_config.get("start_padding_ms", 50),
+                        end_padding_ms=dataset_config.get("end_padding_ms", 50),
+                        silence_thresh_db=dataset_config.get("silence_thresh_db", -40),
+                        min_silence_len_ms=dataset_config.get("min_silence_len_ms", 50),
+                        transcription_engine=dataset_config.get("transcription_engine", "whisperx"),
+                        whisperx_language=dataset_config.get("whisperx", {}).get("language", "en"),
+                        whisperx_alignment_mode=dataset_config.get("whisperx", {}).get("alignment_mode", "word"),
+                        whisperx_compute_type=dataset_config.get("whisperx", {}).get("compute_type", "auto")
+                    )
                     
-                    if len(failures) > 5:
-                        print(f"   ... and {len(failures) - 5} more")
+                    # Merge this dataset into the main dataset
+                    print(f"\n📦 Merging segments from {Path(audio_file).name}...")
                     
-                    # Ask user if they want to remove failed segments
-                    if ask_yes_no("\nRemove failed segments from dataset?", default=True):
-                        print("\n🗑️  Removing failed segments...")
+                    # Read temporary metadata
+                    temp_metadata = temp_dataset_dir / "metadata.csv"
+                    if temp_metadata.exists():
+                        import csv
+                        with open(temp_metadata, 'r', encoding='utf-8') as f:
+                            reader = csv.reader(f, delimiter='|')
+                            for row in reader:
+                                if len(row) >= 2:
+                                    # row format: filename|text
+                                    old_filename = row[0]
+                                    text = row[1]
+                                    
+                                    # Create new filename with offset
+                                    # Extract number from old filename (e.g., "00001" from "wavs/00001.wav")
+                                    old_num = int(Path(old_filename).stem)
+                                    new_num = segment_offset + old_num
+                                    new_filename = f"wavs/{new_num:05d}.wav"
+                                    
+                                    all_segments.append((new_filename, text))
                         
-                        removal_result = remove_failed_segments(
+                        # Update offset for next file
+                        segment_offset += len(list((temp_dataset_dir / "wavs").glob("*.wav")))
+                        
+                        # Copy audio files with new numbering
+                        wavs_dest = dataset_path / "wavs"
+                        wavs_dest.mkdir(exist_ok=True)
+                        
+                        temp_wavs = temp_dataset_dir / "wavs"
+                        for wav_file in temp_wavs.glob("*.wav"):
+                            old_num = int(wav_file.stem)
+                            new_num = segment_offset - len(list(temp_wavs.glob("*.wav"))) + old_num
+                            new_wav = wavs_dest / f"{new_num:05d}.wav"
+                            
+                            import shutil
+                            shutil.copy2(wav_file, new_wav)
+                    
+                    # Clean up temporary directory
+                    import shutil
+                    shutil.rmtree(temp_dataset_dir)
+                    
+                    print(f"✅ Processed {Path(audio_file).name}: {len(list((temp_dataset_dir / 'wavs').glob('*.wav')) if temp_dataset_dir.exists() else [])} segments")
+                    
+                except Exception as e:
+                    print(f"\n❌ Failed to process {audio_file}: {e}")
+                    import traceback
+                    traceback.print_exc()
+                    
+                    # Clean up temporary directory if it exists
+                    temp_dataset_dir = dataset_path / f"temp_{idx}"
+                    if temp_dataset_dir.exists():
+                        import shutil
+                        shutil.rmtree(temp_dataset_dir)
+                    
+                    # Ask if should continue with remaining files
+                    if idx < len(audio_files):
+                        if not ask_yes_no("Continue with remaining files?", default=True):
+                            sys.exit(1)
+                    continue
+            
+            # Write combined metadata
+            print(f"\n📝 Writing combined metadata...")
+            metadata_file = dataset_path / "metadata.csv"
+            with open(metadata_file, 'w', encoding='utf-8') as f:
+                for filename, text in all_segments:
+                    f.write(f"{filename}|{text}\n")
+            
+            print(f"✅ Dataset preparation complete!")
+            print(f"   Total segments: {len(all_segments)}")
+            print(f"   From {len(audio_files)} audio file(s)")
+            
+            # Automatic verification and cleanup
+            print("\n" + "=" * 70)
+            print("VERIFYING DATASET QUALITY")
+            print("=" * 70)
+            
+            print("\n🔍 Running silence verification...")
+            verification_stats = verify_dataset_silence(
+                dataset_dir=dataset_path,
+                silence_thresh_db=dataset_config.get("silence_thresh_db", -60),
+                min_silence_len_ms=dataset_config.get("min_silence_len_ms", 20),
+                min_expected_silence_ms=50
+            )
+            
+            # Display verification results
+            print(f"\n📊 Verification Results:")
+            print(f"   Total files: {verification_stats['checked_files']}")
+            print(f"   Passed: {verification_stats['passed']}")
+            print(f"   Failed: {verification_stats['failed']}")
+            print(f"   Pass rate: {verification_stats['pass_rate']:.1f}%")
+            
+            # Handle failed segments
+            if verification_stats['failed'] > 0:
+                print(f"\n⚠️  Found {verification_stats['failed']} segments with inadequate silence")
+                
+                # Show first few failures
+                failures = [r for r in verification_stats['results'] if not r['meets_minimum']]
+                print("\n   Examples:")
+                for result in failures[:5]:
+                    issues = ", ".join(result.get("issues", []))
+                    print(f"   • {result['file']}: {issues}")
+                
+                if len(failures) > 5:
+                    print(f"   ... and {len(failures) - 5} more")
+                
+                # Ask user if they want to remove failed segments
+                if ask_yes_no("\nRemove failed segments from dataset?", default=True):
+                    print("\n🗑️  Removing failed segments...")
+                    
+                    removal_result = remove_failed_segments(
+                        dataset_dir=dataset_path,
+                        verification_results=verification_stats,
+                        dry_run=False
+                    )
+                    
+                    if removal_result.get("error"):
+                        print(f"❌ Error during removal: {removal_result['error']}")
+                    else:
+                        print(f"✅ Removed {removal_result['removed_count']} files")
+                        print(f"✅ Updated metadata.csv")
+                        
+                        # Re-verify to show final stats
+                        print("\n🔍 Re-verifying dataset...")
+                        final_stats = verify_dataset_silence(
                             dataset_dir=dataset_path,
-                            verification_results=verification_stats,
-                            dry_run=False
+                            silence_thresh_db=dataset_config.get("silence_thresh_db", -60),
+                            min_silence_len_ms=dataset_config.get("min_silence_len_ms", 20),
+                            min_expected_silence_ms=50
                         )
                         
-                        if removal_result.get("error"):
-                            print(f"❌ Error during removal: {removal_result['error']}")
-                        else:
-                            print(f"✅ Removed {removal_result['removed_count']} files")
-                            print(f"✅ Updated metadata.csv")
-                            
-                            # Re-verify to show final stats
-                            print("\n🔍 Re-verifying dataset...")
-                            final_stats = verify_dataset_silence(
-                                dataset_dir=dataset_path,
-                                silence_thresh_db=dataset_config.get("silence_thresh_db", -60),
-                                min_silence_len_ms=dataset_config.get("min_silence_len_ms", 20),
-                                min_expected_silence_ms=50
-                            )
-                            
-                            print(f"\n📊 Final Dataset:")
-                            print(f"   Total files: {final_stats['checked_files']}")
-                            print(f"   Pass rate: {final_stats['pass_rate']:.1f}%")
-                    else:
-                        print("Keeping all segments (including failed ones)")
-                        print("⚠️  Training with failed segments may affect model quality")
+                        print(f"\n📊 Final Dataset:")
+                        print(f"   Total files: {final_stats['checked_files']}")
+                        print(f"   Pass rate: {final_stats['pass_rate']:.1f}%")
                 else:
-                    print("\n✅ All segments passed verification!")
-                
-            except Exception as e:
-                print(f"\n❌ Dataset preparation failed: {e}")
-                import traceback
-                traceback.print_exc()
-                sys.exit(1)
+                    print("Keeping all segments (including failed ones)")
+                    print("⚠️  Training with failed segments may affect model quality")
+            else:
+                print("\n✅ All segments passed verification!")
         else:
             print("Skipping dataset preparation...")
     else:

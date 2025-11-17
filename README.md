@@ -93,13 +93,17 @@ This will:
 5. Train/fine-tune the model (with checkpoint resume support)
 
 **Configuration:**
-- Edit `configs/pipeline.json` - YouTube URL, paths, auto-resume settings
+- Edit `configs/pipeline.json` - YouTube URLs (multiple supported), paths, auto-resume settings
 - Edit `configs/dataset.json` - Dataset preparation parameters  
 - Edit `configs/training.json` - Training hyperparameters
 
+**Multi-video support:**
+The pipeline can download and process multiple videos in one run. Each video is downloaded with its original name, processed separately, and all segments are merged into a single training dataset.
+
 **Command-line options:**
 ```bash
-python main.py --url "https://youtube.com/watch?v=..."  # Override YouTube URL
+python main.py --url "https://youtube.com/watch?v=..."  # Override with single YouTube URL
+python main.py --urls "URL1" "URL2" "URL3"            # Override with multiple YouTube URLs
 python main.py --skip-download                          # Skip download step
 python main.py --skip-prepare                          # Skip dataset prep
 python main.py --skip-train                            # Prepare only, no training
@@ -119,8 +123,14 @@ If you prefer running each step individually:
 
 1. **Download Audio**
    ```python
+   # Single video
    from src.pipeline.download import download_youtube_audio
    download_youtube_audio("https://youtube.com/watch?v=...", "data/raw/audio.wav")
+   
+   # Multiple videos
+   from src.pipeline.download import download_multiple_youtube_audios
+   urls = ["https://youtu.be/VIDEO1", "https://youtu.be/VIDEO2"]
+   audio_files = download_multiple_youtube_audios(urls, "data/raw")
    ```
 
 2. **Prepare Dataset**
