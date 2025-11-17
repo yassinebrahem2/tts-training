@@ -179,6 +179,52 @@ class CoquiFineTuner:
         with open(config_path, 'w') as f:
             json.dump(config, f, indent=2)
         print(f"✅ Config saved to: {config_path}")
+        
+        # Pause and ask user if they want to edit the config
+        print("\n" + "=" * 60)
+        print("⚙️  CONFIGURATION REVIEW")
+        print("=" * 60)
+        print(f"📄 Config file created at: {config_path}")
+        print("\n🔍 Key settings:")
+        print(f"   • Learning rate: {config.get('lr', 'N/A')}")
+        print(f"   • Generator LR: {config.get('lr_gen', 'N/A')}")
+        print(f"   • Batch size: {config.get('batch_size', 'N/A')}")
+        print(f"   • Epochs: {config.get('epochs', 'N/A')}")
+        print(f"   • Save step: {config.get('save_step', 'N/A')}")
+        print("\n" + "=" * 60)
+        
+        while True:
+            response = input("\n❓ Do you want to edit the config before training? (y/n): ").strip().lower()
+            if response in ['y', 'yes']:
+                print(f"\n📝 Please edit the config file: {config_path}")
+                print("   Press ENTER when you're done editing...")
+                input()
+                
+                # Reload the config after editing
+                try:
+                    with open(config_path, 'r') as f:
+                        updated_config = json.load(f)
+                    print("✅ Config reloaded successfully")
+                    
+                    # Show updated key settings
+                    print("\n🔍 Updated settings:")
+                    print(f"   • Learning rate: {updated_config.get('lr', 'N/A')}")
+                    print(f"   • Generator LR: {updated_config.get('lr_gen', 'N/A')}")
+                    print(f"   • Batch size: {updated_config.get('batch_size', 'N/A')}")
+                    print(f"   • Epochs: {updated_config.get('epochs', 'N/A')}")
+                    print(f"   • Save step: {updated_config.get('save_step', 'N/A')}")
+                except json.JSONDecodeError as e:
+                    print(f"❌ Error reading config: {e}")
+                    print("   Please fix the JSON syntax and try again.")
+                    continue
+                break
+            elif response in ['n', 'no']:
+                print("✅ Proceeding with default config")
+                break
+            else:
+                print("   Please enter 'y' or 'n'")
+        
+        print("=" * 60 + "\n")
         return config_path
     
     def start_training(
