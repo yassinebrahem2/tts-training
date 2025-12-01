@@ -434,12 +434,19 @@ def remove_failed_segments(
             with open(metadata_file, 'r', encoding='utf-8') as f:
                 lines = f.readlines()
             
+            # Create set of failed filenames for fast lookup (with and without .wav)
+            failed_set = set()
+            for filename in failed_files:
+                failed_set.add(filename)  # e.g., audio_00001.wav
+                failed_set.add(filename.replace('.wav', ''))  # e.g., audio_00001
+            
             # Filter out failed segments
             new_lines = []
             for line in lines:
                 # Extract filename from metadata line (format: filename|text|text)
-                filename = line.split('|')[0].strip()
-                if filename not in failed_files:
+                metadata_filename = line.split('|')[0].strip()
+                # Check if this file is in the failed set
+                if metadata_filename not in failed_set:
                     new_lines.append(line)
             
             # Write updated metadata
