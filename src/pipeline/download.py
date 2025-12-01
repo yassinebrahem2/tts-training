@@ -85,43 +85,65 @@ def download_multiple_youtube_audios(youtube_urls: List[str], output_dir: str = 
     downloaded_files = []
     
     for idx, url in enumerate(youtube_urls, 1):
-        print(f"\n[{idx}/{len(youtube_urls)}] Downloading from: {url}")
+        print(f"\n[{idx}/{len(youtube_urls)}] Processing: {url}")
         
         try:
-            # Use yt-dlp to download with original title as filename
-            # Output template: video_title.wav
-            output_template = str(output_path / "%(title)s.%(ext)s")
+            # First, get the exact output filename that yt-dlp would use
+            print("  Checking if already downloaded...")
+            # Use video ID in filename to guarantee uniqueness: "<id> - <title>.ext"
+            output_template = str(output_path / "%(id)s - %(title)s.%(ext)s")
+            
+            filename_cmd = [
+                "yt-dlp",
+                "--get-filename",
+                "-o", output_template,
+                "--no-warnings",
+                url
+            ]
+            
+            result = subprocess.run(
+                filename_cmd,
+                check=True,
+                capture_output=True,
+                text=True
+            )
+            
+            # Get the exact filename yt-dlp will use (before audio extraction)
+            expected_filename_str = result.stdout.strip()
+            # Replace the extension with .wav since we're extracting audio
+            expected_filename = Path(expected_filename_str).with_suffix('.wav')
+            
+            # Check if file already exists
+            if expected_filename.exists():
+                file_size = expected_filename.stat().st_size / (1024 * 1024)
+                print(f"✓ Audio file already exists: {expected_filename.name} ({file_size:.1f} MB)")
+                print("  Skipping download...")
+                downloaded_files.append(str(expected_filename))
+                continue
+            
+            # File doesn't exist, proceed with download
+            print(f"📥 Downloading: {expected_filename.stem}")
+            # Ensure yt-dlp writes files with the id prefixed so filenames are unique
+            output_template = str(output_path / "%(id)s - %(title)s.%(ext)s")
             
             cmd = [
                 "yt-dlp",
                 "-x",  # Extract audio
                 "--audio-format", "wav",
                 "--audio-quality", "0",  # Best quality
+                "--no-post-overwrites",  # Skip if output file already exists
                 "--progress",
                 "-o", output_template,
-                "--print", "after_move:filepath",  # Print the final filepath
                 url
             ]
             
-            result = subprocess.run(
-                cmd, 
-                check=True,
-                capture_output=True,
-                text=True
-            )
+            subprocess.run(cmd, check=True)
             
-            # Extract the actual filename from yt-dlp output
-            output_lines = result.stdout.strip().split('\n')
-            actual_file = None
-            for line in reversed(output_lines):
-                if line.strip() and (output_dir in line or line.endswith('.wav')):
-                    actual_file = line.strip()
-                    break
-            
-            if actual_file and os.path.exists(actual_file):
-                file_size = os.path.getsize(actual_file) / (1024 * 1024)
-                print(f"✓ Downloaded: {os.path.basename(actual_file)} ({file_size:.1f} MB)")
-                downloaded_files.append(actual_file)
+            # Verify the file was created
+            if expected_filename.exists():
+                file_size = expected_filename.stat().st_size / (1024 * 1024)
+                print(f"✓ Downloaded: {expected_filename.name} ({file_size:.1f} MB)")
+                downloaded_files.append(str(expected_filename))
             else:
                 # Fallback: find the most recently created .wav file in output_dir
                 wav_files = list(output_path.glob("*.wav"))
@@ -144,5 +166,6 @@ def download_multiple_youtube_audios(youtube_urls: List[str], output_dir: str = 
     
     print(f"\n✓ Successfully downloaded {len(downloaded_files)}/{len(youtube_urls)} videos")
     return downloaded_files
+
 
 
