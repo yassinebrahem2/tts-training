@@ -16,6 +16,7 @@ from src.pipeline.download import download_youtube_audio, download_multiple_yout
 from src.pipeline.dataset import prepare_dataset
 from src.training.finetuner import CoquiFineTuner
 from src.utils.audio_verification import verify_dataset_silence, remove_failed_segments
+from src.utils.metadata import normalize_metadata
 
 
 def load_config(config_name: str) -> dict:
@@ -263,9 +264,15 @@ def main():
                     temp_dataset_dir = dataset_path / f"temp_{idx}"
                     
                     # Unpack config parameters and process
+                    punct_thresholds = dataset_config.get("punctuation_split_thresholds", {})
                     prepare_dataset(
                         input_audio_file=str(audio_file),
                         dataset_dir=str(temp_dataset_dir),
+                        period_min_length_ms=punct_thresholds["period_min_length_ms"],
+                        semicolon_min_length_ms=punct_thresholds["semicolon_min_length_ms"],
+                        comma_max_length_ms=punct_thresholds["comma_max_length_ms"],
+                        target_phrase_length_ms=dataset_config["target_phrase_length_ms"],
+                        target_tolerance_ms=dataset_config["target_tolerance_ms"],
                         whisper_model_size=dataset_config.get("whisper_model_size", "base"),
                         demo_mode=dataset_config.get("demo_mode", False),
                         demo_length_minutes=dataset_config.get("demo_length_minutes", 20),
@@ -289,43 +296,53 @@ def main():
                     temp_metadata = temp_dataset_dir / "metadata.csv"
                     if temp_metadata.exists():
                         import csv
-                        with open(temp_metadata, 'r', encoding='utf-8') as f:
-                            reader = csv.reader(f, delimiter='|')
-                            for row in reader:
-                                if len(row) >= 2:
-                                    # row format: filename|text
-                                    old_filename = row[0]
-                                    text = row[1]
-                                    
-                                    # Create new filename with offset
-                                    # Extract number from old filename (e.g., "00001" from "wavs/00001.wav")
-                                    old_num = int(Path(old_filename).stem)
-                                    new_num = segment_offset + old_num
-                                    new_filename = f"wavs/{new_num:05d}.wav"
-                                    
-                                    all_segments.append((new_filename, text))
-                        
-                        # Update offset for next file
-                        segment_offset += len(list((temp_dataset_dir / "wavs").glob("*.wav")))
+                        import shutil
                         
                         # Copy audio files with new numbering
                         wavs_dest = dataset_path / "wavs"
                         wavs_dest.mkdir(exist_ok=True)
                         
                         temp_wavs = temp_dataset_dir / "wavs"
-                        for wav_file in temp_wavs.glob("*.wav"):
-                            old_num = int(wav_file.stem)
-                            new_num = segment_offset - len(list(temp_wavs.glob("*.wav"))) + old_num
-                            new_wav = wavs_dest / f"{new_num:05d}.wav"
-                            
-                            import shutil
-                            shutil.copy2(wav_file, new_wav)
+                        
+                        # Read metadata and copy files
+                        copied_count = 0
+                        missing_count = 0
+                        with open(temp_metadata, 'r', encoding='utf-8') as f:
+                            reader = csv.reader(f, delimiter='|')
+                            for idx, row in enumerate(reader):
+                                if len(row) >= 2:
+                                    # row format: filename_without_ext|text|text (e.g., "audio_00001|text|text")
+                                    filename_without_ext = row[0]
+                                    text = row[1]
+                                    
+                                    # Create new filename with offset
+                                    new_num = segment_offset + idx
+                                    new_filename = f"wavs/{new_num:05d}.wav"
+                                    
+                                    all_segments.append((new_filename, text))
+                                    
+                                    # Copy corresponding audio file
+                                    # The actual file is in temp_dataset_dir/wavs/audio_00001.wav
+                                    old_wav = temp_dataset_dir / "wavs" / f"{filename_without_ext}.wav"
+                                    new_wav = dataset_path / new_filename
+                                    
+                                    if old_wav.exists():
+                                        shutil.copy2(old_wav, new_wav)
+                                        copied_count += 1
+                                    else:
+                                        missing_count += 1
+                        
+                        # Update offset for next file
+                        segment_offset += copied_count
+                        print(f"✅ Copied {copied_count} audio files")
+                        if missing_count > 0:
+                            print(f"⚠️  {missing_count} files were not found in temp directory")
                     
                     # Clean up temporary directory
                     import shutil
                     shutil.rmtree(temp_dataset_dir)
                     
-                    print(f"✅ Processed {Path(audio_file).name}: {len(list((temp_dataset_dir / 'wavs').glob('*.wav')) if temp_dataset_dir.exists() else [])} segments")
+                    print(f"✅ Processed {Path(audio_file).name}: {segment_offset} total segments so far")
                     
                 except Exception as e:
                     print(f"\n❌ Failed to process {audio_file}: {e}")
@@ -349,7 +366,7 @@ def main():
             metadata_file = dataset_path / "metadata.csv"
             with open(metadata_file, 'w', encoding='utf-8') as f:
                 for filename, text in all_segments:
-                    f.write(f"{filename}|{text}\n")
+                    f.write(f"{filename}|{text}|{text}\n")
             
             print(f"✅ Dataset preparation complete!")
             print(f"   Total segments: {len(all_segments)}")
@@ -422,6 +439,22 @@ def main():
                     print("⚠️  Training with failed segments may affect model quality")
             else:
                 print("\n✅ All segments passed verification!")
+            
+            # Normalize metadata after verification (whether failed segments were removed or not)
+            print("\n" + "=" * 70)
+            print("NORMALIZING TEXT FOR VITS TRAINING")
+            print("=" * 70)
+            
+            norm_result = normalize_metadata(dataset_path, verbose=False)
+            
+            if norm_result.get("error"):
+                print(f"⚠️  Warning: Normalization failed: {norm_result['error']}")
+                print("   Metadata will contain raw text only")
+            else:
+                print(f"\n✅ Text normalization complete!")
+                print(f"   Normalized {norm_result['normalized_lines']} entries")
+                if norm_result['errors'] > 0:
+                    print(f"   ⚠️  {norm_result['errors']} entries had errors")
         else:
             print("Skipping dataset preparation...")
     else:
