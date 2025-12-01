@@ -11,10 +11,11 @@ from typing import Optional, Tuple
 class CoquiFineTuner:
     """Fine-tune Coqui TTS models on custom datasets"""
     
-    def __init__(self, dataset_path: str, output_dir: str, pretrained_model: str = "tts_models/en/ljspeech/vits"):
+    def __init__(self, dataset_path: str, output_dir: str, pretrained_model: str = "tts_models/en/ljspeech/vits", sample_rate: int = 44100):
         self.dataset_path = Path(dataset_path)
         self.output_dir = Path(output_dir)
         self.pretrained_model = pretrained_model
+        self.sample_rate = sample_rate
         self.output_dir.mkdir(parents=True, exist_ok=True)
         
     def validate_dataset(self) -> Tuple[int, int]:
@@ -126,8 +127,6 @@ class CoquiFineTuner:
         # Load pretrained config as base
         with open(pretrained_config_path, 'r', encoding='utf-8') as f:
             config = json.load(f)
-        # Clean base config
-        config.pop('lr_disc', None)
         
         # Update for fine-tuning
         config.update({
@@ -165,15 +164,20 @@ class CoquiFineTuner:
             "use_speaker_embedding": False,
             "use_d_vector_file": False,
             "d_vector_dim": 0,
-            "lr_gen": 0.0001
+            "lr_gen": 0.0002,
+            "lr_disc": 0.0002,
+            "dur_loss_alpha": 1.0
         })
         
         # Ensure audio config has required fields
         if "audio" not in config or not config["audio"]:
             config["audio"] = {
-                "sample_rate": 22050,
+                "sample_rate": self.sample_rate,
                 "max_wav_value": 32768.0,
             }
+        else:
+            # Update sample rate from config
+            config["audio"]["sample_rate"] = self.sample_rate
             
         config_path = self.output_dir / "config.json"
         with open(config_path, 'w') as f:
@@ -186,11 +190,19 @@ class CoquiFineTuner:
         print("=" * 60)
         print(f"📄 Config file created at: {config_path}")
         print("\n🔍 Key settings:")
-        print(f"   • Learning rate: {config.get('lr', 'N/A')}")
+        print(f"   • Learning rate (base): {config.get('lr', 'N/A')}")
         print(f"   • Generator LR: {config.get('lr_gen', 'N/A')}")
+        print(f"   • Discriminator LR: {config.get('lr_disc', 'N/A')}")
         print(f"   • Batch size: {config.get('batch_size', 'N/A')}")
         print(f"   • Epochs: {config.get('epochs', 'N/A')}")
         print(f"   • Save step: {config.get('save_step', 'N/A')}")
+        print(f"\n🔍 Loss weights:")
+        print(f"   • Duration loss: {config.get('dur_loss_alpha', 'N/A')}")
+        print(f"   • KL loss: {config.get('kl_loss_alpha', 'N/A')}")
+        print(f"   • Mel loss: {config.get('mel_loss_alpha', 'N/A')}")
+        print(f"   • Discriminator loss: {config.get('disc_loss_alpha', 'N/A')}")
+        print(f"   • Generator loss: {config.get('gen_loss_alpha', 'N/A')}")
+        print(f"   • Feature loss: {config.get('feat_loss_alpha', 'N/A')}")
         print("\n" + "=" * 60)
         
         while True:
@@ -208,11 +220,19 @@ class CoquiFineTuner:
                     
                     # Show updated key settings
                     print("\n🔍 Updated settings:")
-                    print(f"   • Learning rate: {updated_config.get('lr', 'N/A')}")
+                    print(f"   • Learning rate (base): {updated_config.get('lr', 'N/A')}")
                     print(f"   • Generator LR: {updated_config.get('lr_gen', 'N/A')}")
+                    print(f"   • Discriminator LR: {updated_config.get('lr_disc', 'N/A')}")
                     print(f"   • Batch size: {updated_config.get('batch_size', 'N/A')}")
                     print(f"   • Epochs: {updated_config.get('epochs', 'N/A')}")
                     print(f"   • Save step: {updated_config.get('save_step', 'N/A')}")
+                    print(f"\n🔍 Loss weights:")
+                    print(f"   • Duration loss: {updated_config.get('dur_loss_alpha', 'N/A')}")
+                    print(f"   • KL loss: {updated_config.get('kl_loss_alpha', 'N/A')}")
+                    print(f"   • Mel loss: {updated_config.get('mel_loss_alpha', 'N/A')}")
+                    print(f"   • Discriminator loss: {updated_config.get('disc_loss_alpha', 'N/A')}")
+                    print(f"   • Generator loss: {updated_config.get('gen_loss_alpha', 'N/A')}")
+                    print(f"   • Feature loss: {updated_config.get('feat_loss_alpha', 'N/A')}")
                 except json.JSONDecodeError as e:
                     print(f"❌ Error reading config: {e}")
                     print("   Please fix the JSON syntax and try again.")

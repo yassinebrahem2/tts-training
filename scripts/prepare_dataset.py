@@ -73,6 +73,7 @@ def main():
         config = {
             "whisper_model_size": "base",
             "demo_length_minutes": 20,
+            "sample_rate": 48000,
             "min_phrase_length_ms": 1500,
             "max_phrase_length_ms": 12000,
             "min_pause_for_split_sec": 0.3,
@@ -138,10 +139,16 @@ def main():
         
         # Get WhisperX config
         whisperx_config = config.get("whisperx", {})
+        punct_thresholds = config.get("punctuation_split_thresholds", {})
         
         chunk_files, metadata_file = prepare_dataset(
             audio_file,
             args.output_dir,
+            period_min_length_ms=punct_thresholds["period_min_length_ms"],
+            semicolon_min_length_ms=punct_thresholds["semicolon_min_length_ms"],
+            comma_max_length_ms=punct_thresholds["comma_max_length_ms"],
+            target_phrase_length_ms=config["target_phrase_length_ms"],
+            target_tolerance_ms=config["target_tolerance_ms"],
             whisper_model_size=config.get("whisper_model_size", "base"),
             demo_mode=demo_mode_enabled,
             demo_length_minutes=demo_length,

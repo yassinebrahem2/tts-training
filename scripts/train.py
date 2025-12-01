@@ -81,11 +81,30 @@ def main():
     
     args = parser.parse_args()
     
+    # Load training config if provided
+    config = {}
+    if args.config and Path(args.config).exists():
+        with open(args.config, 'r') as f:
+            config = json.load(f)
+    
+    # Load dataset config for sample_rate
+    dataset_config_path = Path("configs/dataset.json")
+    if dataset_config_path.exists():
+        with open(dataset_config_path, 'r') as f:
+            dataset_config = json.load(f)
+            # Get sample_rate from dataset config if not in training config
+            if 'sample_rate' not in config:
+                config['sample_rate'] = dataset_config.get('sample_rate', 48000)
+    
+    # Get sample rate from config or use default
+    sample_rate = config.get("sample_rate", 48000)
+    
     # Create fine-tuner instance
     finetuner = CoquiFineTuner(
         dataset_path=args.dataset,
         output_dir=args.output,
-        pretrained_model=args.pretrained
+        pretrained_model=args.pretrained,
+        sample_rate=sample_rate
     )
     
     if args.resume:
