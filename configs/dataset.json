@@ -3,13 +3,24 @@
   "whisper_model_size": "base",
   "demo_mode": false,
   "demo_length_minutes": 10,
-  "min_phrase_length_ms": 1500,
-  "max_phrase_length_ms": 12000,
+  "sample_rate": 48000,
+  "min_phrase_length_ms": 2000,
+  "max_phrase_length_ms": 15000,
+  
+  "target_phrase_length_ms": 5500,
+  "target_tolerance_ms": 2000,
+  
+  "punctuation_split_thresholds": {
+    "period_min_length_ms": 4000,
+    "semicolon_min_length_ms": 4000,
+    "comma_max_length_ms": 8000
+  },
+  
+  "silence_thresh_db": -60,
+  "min_silence_len_ms": 20,
   "min_pause_for_split_sec": 0.3,
   "start_padding_ms": 50,
   "end_padding_ms": 50,
-  "silence_thresh_db": -60,
-  "min_silence_len_ms": 20,
   "whisperx": {
     "alignment_mode": "word",
     "language": "en",

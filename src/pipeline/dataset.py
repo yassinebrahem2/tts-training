@@ -8,8 +8,10 @@ from pydub import AudioSegment
 from pydub.silence import detect_silence, detect_nonsilent
 from tqdm import tqdm
 from typing import List, Tuple, Dict, Optional
+import logging
 
 from .transcription import transcribe_with_whisper, transcribe_with_whisperx
+from ..utils.text_normalizer import normalize_text, normalize_batch
 
 
 def is_phrase_ending(word_text: str) -> bool:
@@ -36,6 +38,79 @@ def get_punctuation_priority(word_text: str) -> int:
     elif re.search(r',$', word_text):
         return 1  # Weak phrase ending
     return 0  # No punctuation
+
+
+def calculate_split_quality_score(
+    phrase_duration_ms: int,
+    target_phrase_length_ms: int,
+    target_tolerance_ms: int,
+    min_phrase_length_ms: int,
+    max_phrase_length_ms: int
+) -> int:
+    """
+    Calculate quality score for splitting at current position.
+    Uses target-based scoring to encourage segments of preferred length.
+    
+    Scoring strategy:
+    - Too short (< min): score = 0 (hard rejection)
+    - Below target range: score = 0 (don't split yet, keep growing)
+    - Within target range: score = 10 (ideal split point)
+    - Above target range: score = 5 (acceptable, should split soon)
+    - Beyond max: score = -1 (must force split, handled elsewhere)
+    
+    Args:
+        phrase_duration_ms: Current phrase duration in milliseconds
+        target_phrase_length_ms: Preferred segment length (e.g., 7000ms)
+        target_tolerance_ms: Tolerance around target (e.g., ±1500ms)
+        min_phrase_length_ms: Hard minimum (e.g., 2000ms)
+        max_phrase_length_ms: Hard maximum (e.g., 15000ms)
+    
+    Returns:
+        int: Quality score (0 = don't split, 5 = acceptable, 10 = ideal, -1 = force split)
+    
+    Examples:
+        >>> # Target: 7000ms, Tolerance: ±1500ms (range: 5500-8500ms)
+        >>> calculate_split_quality_score(1500, 7000, 1500, 2000, 15000)
+        0  # Too short (< min 2000ms)
+        
+        >>> calculate_split_quality_score(3000, 7000, 1500, 2000, 15000)
+        0  # Below target range (< 5500ms), don't split yet
+        
+        >>> calculate_split_quality_score(6500, 7000, 1500, 2000, 15000)
+        10  # Within target range (5500-8500ms), ideal split
+        
+        >>> calculate_split_quality_score(9000, 7000, 1500, 2000, 15000)
+        5  # Above target range, acceptable but not ideal
+        
+        >>> calculate_split_quality_score(15500, 7000, 1500, 2000, 15000)
+        -1  # Beyond max, force split
+    """
+    # Hard rejection: below minimum
+    if phrase_duration_ms < min_phrase_length_ms:
+        return 0
+    
+    # Force split: beyond maximum (should be handled by caller)
+    if phrase_duration_ms >= max_phrase_length_ms:
+        return -1
+    
+    # Calculate target range
+    target_min = target_phrase_length_ms - target_tolerance_ms
+    target_max = target_phrase_length_ms + target_tolerance_ms
+    
+    # Below target range: don't split yet, let it grow
+    if phrase_duration_ms < target_min:
+        return 0
+    
+    # Within target range: ideal split point
+    if target_min <= phrase_duration_ms <= target_max:
+        return 10
+    
+    # Above target range: acceptable, should split soon
+    if phrase_duration_ms > target_max:
+        return 5
+    
+    # Fallback (shouldn't reach here)
+    return 0
 
 
 def find_silence_gap(
@@ -427,6 +502,11 @@ def detect_trailing_silence(audio_segment: AudioSegment, silence_thresh: int = -
 def prepare_dataset(
     input_audio_file: str,
     dataset_dir: str,
+    period_min_length_ms: int,
+    semicolon_min_length_ms: int,
+    comma_max_length_ms: int,
+    target_phrase_length_ms: int,
+    target_tolerance_ms: int,
     whisper_model_size: str = "base",
     demo_mode: bool = False,
     demo_length_minutes: int = 20,
@@ -467,10 +547,34 @@ def prepare_dataset(
         whisperx_language: Language code for WhisperX
         whisperx_alignment_mode: WhisperX alignment mode ("raw", "segment", "word")
         whisperx_compute_type: WhisperX compute type ("auto", "int8", "int16", "float16")
+        period_min_length_ms: Minimum length before periods/!/? trigger split
+        semicolon_min_length_ms: Minimum length before semicolons/colons trigger split
+        comma_max_length_ms: Length at which commas force split
+        target_phrase_length_ms: Preferred segment length (e.g., 7000ms for 7-10s range)
+        target_tolerance_ms: Tolerance around target (e.g., ±1500ms)
     
     Returns:
         Tuple of (list of saved file paths, metadata file path)
     """
+    # Validation: ensure logical ordering of thresholds
+    if not (min_phrase_length_ms <= period_min_length_ms <= comma_max_length_ms <= max_phrase_length_ms):
+        raise ValueError(
+            f"Invalid punctuation thresholds: must satisfy "
+            f"min_phrase_length_ms ({min_phrase_length_ms}) <= "
+            f"period_min_length_ms ({period_min_length_ms}) <= "
+            f"comma_max_length_ms ({comma_max_length_ms}) <= "
+            f"max_phrase_length_ms ({max_phrase_length_ms})"
+        )
+    
+    if not (min_phrase_length_ms <= semicolon_min_length_ms <= comma_max_length_ms <= max_phrase_length_ms):
+        raise ValueError(
+            f"Invalid punctuation thresholds: must satisfy "
+            f"min_phrase_length_ms ({min_phrase_length_ms}) <= "
+            f"semicolon_min_length_ms ({semicolon_min_length_ms}) <= "
+            f"comma_max_length_ms ({comma_max_length_ms}) <= "
+            f"max_phrase_length_ms ({max_phrase_length_ms})"
+        )
+    
     print("\n" + "="*70)
     print("PREPARING DATASET (WORD-BOUNDARY CUTS)")
     print("="*70)
@@ -495,9 +599,12 @@ def prepare_dataset(
     
     original_duration = len(audio) / 1000 / 60  # minutes
     
-    print("🔧 Converting to required specs (mono, 22050 Hz, 16-bit)...")
+    # Get target sample rate (default 48000 to match config)
+    target_sample_rate = 48000
+    
+    print(f"🔧 Converting to required specs (mono, {target_sample_rate} Hz, 16-bit)...")
     audio = audio.set_channels(1)
-    audio = audio.set_frame_rate(22050)
+    audio = audio.set_frame_rate(target_sample_rate)
     audio = audio.set_sample_width(2)
     
     # Trim audio in demo mode BEFORE transcription
@@ -595,10 +702,13 @@ def prepare_dataset(
     # Group words into natural phrases at word boundaries
     print("\n✂️  Grouping words into natural phrases...")
     print("   Rules:")
-    print("   • PRIORITIZE periods (. ! ?) for natural sentence boundaries")
-    print("   • Use commas (,) only when necessary (approaching max length)")
-    print("   • Split at natural pauses (300ms+)")
-    print("   • Respect min/max phrase length")
+    print(f"   • Target length: {target_phrase_length_ms}ms (tolerance: ±{target_tolerance_ms}ms)")
+    print(f"   • Ideal range: {target_phrase_length_ms - target_tolerance_ms}-{target_phrase_length_ms + target_tolerance_ms}ms")
+    print(f"   • Periods (. ! ?) split at {period_min_length_ms}ms minimum")
+    print(f"   • Semicolons (; :) split at {semicolon_min_length_ms}ms minimum")
+    print(f"   • Commas (,) force split at {comma_max_length_ms}ms")
+    print(f"   • Split at natural pauses ({int(min_pause_for_split_sec * 1000)}ms+)")
+    print(f"   • Respect min/max phrase length ({min_phrase_length_ms}-{max_phrase_length_ms}ms)")
     print("   • Cut ONLY at word boundaries")
     
     # Step 1: Collect all phrase boundaries with punctuation priority
@@ -632,7 +742,7 @@ def prepare_dataset(
         has_any_punct = (punct_priority > 0)
         
         # Track the last strong boundary (period) position within current phrase
-        if has_strong_punct and phrase_duration_ms >= min_phrase_length_ms:
+        if has_strong_punct and phrase_duration_ms >= period_min_length_ms:
             last_strong_boundary_index = len(current_phrase) - 1
         
         # Check for pause after this word
@@ -641,18 +751,27 @@ def prepare_dataset(
             pause_duration = all_words[i + 1]["start"] - word_info["end"]
             has_pause = (pause_duration >= min_pause_for_split_sec)
         
-        # Decide whether to split based on priority:
-        # 1. Always split at strong punctuation (period) if minimum length met
-        # 2. Split at medium punctuation if minimum length met and no recent strong boundary
-        # 3. Split at weak punctuation (comma) or pause only if needed (max length approaching) or no better option
-        # 4. Force split at max length (prefer last strong boundary if exists)
+        # Calculate split quality score based on target length
+        quality_score = calculate_split_quality_score(
+            phrase_duration_ms,
+            target_phrase_length_ms,
+            target_tolerance_ms,
+            min_phrase_length_ms,
+            max_phrase_length_ms
+        )
+        
+        # Decide whether to split based on score and punctuation:
+        # - Score 10 (ideal): Split if we have any punctuation
+        # - Score 5 (acceptable): Split if we have strong/medium punctuation
+        # - Score 0 (too short): Don't split unless forced
+        # - Score -1 (too long): Force split immediately
         should_split = False
         
         if is_last_word:
             # Always split at last word
             should_split = True
-        elif is_max_length:
-            # Hit max length - must split
+        elif quality_score == -1 or is_max_length:
+            # Hit max length - must force split
             # If we have a recent strong boundary, backtrack to it
             if last_strong_boundary_index >= 0 and last_strong_boundary_index < len(current_phrase) - 1:
                 # Backtrack to the last period
@@ -663,26 +782,43 @@ def prepare_dataset(
             else:
                 # No strong boundary to backtrack to - split here
                 should_split = True
-        elif has_strong_punct and phrase_duration_ms >= min_phrase_length_ms:
-            # Strong punctuation (period) - prefer to split here
-            should_split = True
-        elif has_medium_punct and phrase_duration_ms >= min_phrase_length_ms:
-            # Medium punctuation - split if no better option ahead
-            # Look ahead to see if there's a period coming soon
-            look_ahead_words = 5  # Look ahead up to 5 words
-            has_period_ahead = False
-            for j in range(i + 1, min(i + 1 + look_ahead_words, len(all_words))):
-                if get_punctuation_priority(all_words[j]["word"]) == 3:
-                    has_period_ahead = True
-                    break
-            # Split at medium punct only if no period ahead
-            if not has_period_ahead:
+        elif quality_score == 10:
+            # Within ideal range - split if we have any punctuation
+            if has_strong_punct:
+                # Period: always split in ideal range
                 should_split = True
-        elif (has_weak_punct or has_pause) and phrase_duration_ms >= min_phrase_length_ms:
-            # Weak punctuation (comma) or pause - only split if approaching max length
-            # Use weak boundaries only when we're at 75% of max length or more
-            if phrase_duration_ms >= (max_phrase_length_ms * 0.75):
+            elif has_medium_punct:
+                # Semicolon: split if no period coming soon
+                look_ahead_words = 5
+                has_period_ahead = False
+                for j in range(i + 1, min(i + 1 + look_ahead_words, len(all_words))):
+                    if get_punctuation_priority(all_words[j]["word"]) == 3:
+                        has_period_ahead = True
+                        break
+                if not has_period_ahead:
+                    should_split = True
+            elif has_weak_punct or has_pause:
+                # Comma/pause: acceptable split in ideal range
                 should_split = True
+        elif quality_score == 5:
+            # Above ideal range - split if we have strong/medium punctuation
+            if has_strong_punct:
+                # Period: definitely split (we're already above target)
+                should_split = True
+            elif has_medium_punct:
+                # Semicolon: split if no period coming soon
+                look_ahead_words = 5
+                has_period_ahead = False
+                for j in range(i + 1, min(i + 1 + look_ahead_words, len(all_words))):
+                    if get_punctuation_priority(all_words[j]["word"]) == 3:
+                        has_period_ahead = True
+                        break
+                if not has_period_ahead:
+                    should_split = True
+            elif (has_weak_punct or has_pause) and phrase_duration_ms >= comma_max_length_ms:
+                # Comma/pause: only at comma_max threshold
+                should_split = True
+        # elif quality_score == 0: don't split (too short)
         
         if should_split and current_phrase:
             # Store phrase boundaries (from Whisper timestamps)
@@ -884,7 +1020,7 @@ def prepare_dataset(
             duration_sec = chunk["duration"] / 1000
             print(f"   {i+1}. [{duration_sec:.1f}s, {chunk['word_count']} words] {chunk['text'][:60]}...")
     
-    # Save chunks and metadata
+    # Save chunks and metadata (WITHOUT normalization - that happens after verification)
     print("\n💾 Saving audio chunks and transcriptions...")
     
     saved_files = []
@@ -904,17 +1040,21 @@ def prepare_dataset(
             # chunk_audio = silence_start + chunk_audio + silence_end
             
             # Save audio file
-            filename = f"audio_{i:05d}.wav"
+            filename = f"{i:05d}.wav"  # Save as 00000.wav, 00001.wav, etc.
             filepath = wavs_dir / filename
             chunk_audio.export(str(filepath), format="wav")
             saved_files.append(str(filepath))
-            
-            # Save metadata (filename|transcription|transcription) - 3-column format for Coqui TTS
+
+            # Save metadata initially with raw text only (normalization happens after verification)
             # LJSpeech format expects filename WITHOUT .wav extension
-            filename_without_ext = f"audio_{i:05d}"
-            text = chunk_data["text"].replace("|", " ").replace("\n", " ")
-            text = " ".join(text.split())  # Normalize whitespace
-            f.write(f"{filename_without_ext}|{text}|{text}\n")
+            filename_without_ext = f"{i:05d}"
+
+            # Clean raw text
+            raw_text = chunk_data["text"].replace("|", " ").replace("\n", " ")
+            raw_text = " ".join(raw_text.split())  # Normalize whitespace
+
+            # Write in format: file|raw_text|raw_text (normalization applied later)
+            f.write(f"{filename_without_ext}|{raw_text}|{raw_text}\n")
     
     # Print summary
     avg_duration = sum(c["duration"] for c in chunks_data) / len(chunks_data) / 1000 if chunks_data else 0
@@ -926,10 +1066,12 @@ def prepare_dataset(
     print(f"   Average duration: {avg_duration:.1f}s")
     print(f"   Average words per chunk: {avg_words:.1f}")
     print(f"   Total training audio: {total_duration:.1f} minutes")
+    print(f"   Metadata format: file|raw_text|raw_text (normalization after verification)")
     print(f"   Metadata: {metadata_path}")
     print(f"\n✓ All cuts made at word boundaries (no mid-word cuts!)")
     print(f"✓ Zero overlap between chunks")
     print(f"✓ Transcriptions match audio exactly")
+    print(f"⏭️  Text normalization will be applied after verification")
     
     # Quality warnings
     if len(saved_files) < 50:
@@ -959,6 +1101,7 @@ def verify_alignment(dataset_dir: str) -> None:
         lines = f.readlines()
     
     print(f"✓ Total entries: {len(lines)}")
+    print(f"✓ Format: file|raw_text|normalized_text")
     
     # Verify first few entries
     print("\n🔍 Checking first 5 entries for common issues...")
@@ -966,12 +1109,19 @@ def verify_alignment(dataset_dir: str) -> None:
     
     for i, line in enumerate(lines[:5]):
         parts = line.strip().split('|')
-        if len(parts) != 2:
-            issues.append(f"Entry {i+1}: Invalid format (should be filename|text)")
+        if len(parts) != 3:
+            issues.append(f"Entry {i+1}: Invalid format (should be filename|raw_text|normalized_text, got {len(parts)} fields)")
             continue
         
-        filename, text = parts
-        filepath = wavs_dir / filename
+        filename, raw_text, normalized_text = parts
+        
+        # Handle filename - remove .wav extension if present
+        # Metadata might have: "00000" or "00000.wav" or "wavs_processed/00000.wav"
+        if filename.endswith('.wav'):
+            filename = filename[:-4]  # Remove .wav extension
+        
+        # Build the full path (wavs_dir is already the correct base directory)
+        filepath = wavs_dir / (filename + ".wav")
         
         # Check file exists
         if not filepath.exists():
@@ -979,8 +1129,11 @@ def verify_alignment(dataset_dir: str) -> None:
             continue
         
         # Check text quality
-        if len(text.strip()) < 5:
-            issues.append(f"{filename}: Text too short ({len(text)} chars)")
+        if len(raw_text.strip()) < 5:
+            issues.append(f"{filename}: Raw text too short ({len(raw_text)} chars)")
+        
+        if len(normalized_text.strip()) < 5:
+            issues.append(f"{filename}: Normalized text too short ({len(normalized_text)} chars)")
         
         # Check audio duration
         try:
@@ -1001,12 +1154,23 @@ def verify_alignment(dataset_dir: str) -> None:
     else:
         print("\n✅ All checks passed!")
         print("   • All files exist")
-        print("   • All transcriptions are valid")
+        print("   • All transcriptions are valid (raw & normalized)")
         print("   • All durations are appropriate")
+    
+    # Show example normalization
+    if len(lines) > 0:
+        print("\n📋 Example normalization (first entry):")
+        parts = lines[0].strip().split('|')
+        if len(parts) == 3:
+            filename, raw_text, normalized_text = parts
+            print(f"   File: {filename}")
+            print(f"   Raw: {raw_text[:80]}...")
+            print(f"   Normalized: {normalized_text[:80]}...")
     
     print(f"\n💡 Manual verification:")
     print(f"   1. Open: {wavs_dir}")
     print(f"   2. Listen to audio_00000.wav, audio_00001.wav, etc.")
     print(f"   3. Check they match their text in {metadata_path}")
     print(f"   4. Verify NO mid-word cuts!")
+    print(f"   5. Verify normalized text is properly expanded (numbers, abbreviations, etc.)")
 
