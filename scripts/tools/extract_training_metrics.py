@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 Extract training metrics from trainer log file and save to CSV.
-Samples 5 evenly distributed points per epoch.
+Allows configurable number of evenly distributed samples per epoch via
+the `--samples-per-epoch` CLI option (default 1).
 """
 
 import re
@@ -42,13 +43,22 @@ def parse_log_file(log_path):
             continue
         
         total_steps = len(step_matches)
-        
-        # Select 1 sample per epoch (middle of epoch)
+
+        # Determine which step indices to sample for this epoch. The
+        # number of samples is provided by a global variable that is
+        # injected by main() (default 1). If samples_per_epoch >=
+        # total_steps, sample every step once.
+        samples = getattr(parse_log_file, 'samples_per_epoch', 1)
+
         if total_steps == 0:
             selected_indices = []
         else:
-            # Select middle step of the epoch
-            selected_indices = [total_steps // 2]
+            if samples >= total_steps:
+                selected_indices = list(range(total_steps))
+            else:
+                # Choose `samples` indices evenly spread across the epoch.
+                step_width = total_steps / float(samples)
+                selected_indices = [min(total_steps - 1, int((i + 0.5) * step_width)) for i in range(samples)]
         
         for idx in selected_indices:
             match = step_matches[idx]
@@ -129,11 +139,15 @@ def save_to_csv(metrics_data, output_path):
 def main():
     parser = argparse.ArgumentParser(description='Extract training metrics from log file')
     parser.add_argument('--log-file', 
-                        default='backup/finetune_custom-November-15-2025_01+23AM-774d5f4/trainer_0_log.txt',
+                        default='backup/vits_finetune_v3-November-19-2025_03+38PM-45344a7/trainer_0_log.txt',
                         help='Path to trainer log file')
     parser.add_argument('--output', 
                         default='training_metrics.csv',
                         help='Output CSV file path')
+    parser.add_argument('--samples-per-epoch', '-s',
+                        type=int,
+                        default=1,
+                        help='Number of evenly-distributed samples to extract per epoch (default: 1)')
     
     args = parser.parse_args()
     
@@ -143,6 +157,9 @@ def main():
         return
     
     print(f"Parsing log file: {log_path}")
+    # Attach the requested samples_per_epoch to the parse function so it
+    # can be accessed from within. We clamp to at least 1.
+    parse_log_file.samples_per_epoch = max(1, int(getattr(args, 'samples_per_epoch', 1)))
     metrics_data = parse_log_file(log_path)
     
     output_path = Path(args.output)
