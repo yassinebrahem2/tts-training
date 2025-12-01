@@ -134,6 +134,16 @@ tts/
 
 > See `docs/CONVERSATION_LOG.md` for recent discovery notes and precise QA criteria.
 
+**Text Normalization**:
+- Uses NVIDIA NeMo for text normalization (required for VITS training)
+- Normalizer initialized once at module level (singleton pattern)
+- Batch normalization for efficiency
+- Expands: numbers, dates, currency, abbreviations, ordinals, etc.
+- Examples:
+  - `"Dr. Smith has 3 cats."` → `"Doctor Smith has three cats."`
+  - `"It costs $99.99!"` → `"It costs ninety nine dollars and ninety nine cents!"`
+  - `"Jan 1st, 2024"` → `"January first, two thousand twenty four"`
+
 **Configuration** (`configs/dataset.json`):
 ```json
 {
@@ -154,8 +164,11 @@ tts/
 ```
 
 **Metadata Format**:
-- 3-column LJSpeech format: `filename|text|text`
-- Example: `audio_00009.wav|At 14, I qualified for the junior nationals.|At 14, I qualified for the junior nationals.`
+- 3-column VITS format: `filename|raw_text|normalized_text`
+- Field 1: Audio filename without extension (e.g., `audio_00009`)
+- Field 2: Raw transcription from WhisperX (unchanged)
+- Field 3: NeMo-normalized text (numbers, abbreviations expanded to spoken form)
+- Example: `audio_00009|Dr. Smith has 3 cats.|Doctor Smith has three cats.`
 
 ### Audio Verification
 
@@ -248,9 +261,11 @@ python scripts/verify_silence.py --dataset data/datasets/my_dataset
 ## 🔗 Key Dependencies
 
 - `pydub`: Audio processing (use `pydub.silence` functions, not methods!)
-- `whisper`: Speech transcription with word-level timestamps
+- `whisperx`: Speech transcription with word-level timestamps and alignment
 - `yt-dlp`: YouTube audio download
 - `coqui-tts`: TTS model training and inference
+- `nemo_text_processing`: NVIDIA NeMo text normalization for VITS training
+- `pynini`: Required dependency for NeMo text processing
 
 ## 📌 Important Notes
 
@@ -263,6 +278,51 @@ python scripts/verify_silence.py --dataset data/datasets/my_dataset
 ## 📝 Conversation Tracking
 
 See `docs/CONVERSATION_LOG.md` for a detailed log of conversations, decisions, and implementations. This helps maintain context across sessions.
+
+## 🔧 VITS Training Configuration
+
+### Important Learning Rate Settings
+The VITS model uses **two separate optimizers** with different learning rates:
+- **`lr_gen`** (Generator learning rate): Default 0.0002 - Controls text encoder, duration predictor, flow, and waveform decoder
+- **`lr_disc`** (Discriminator learning rate): Default 0.0002 - Controls the discriminator network
+- **`lr`** (Base learning rate): Legacy parameter, used as fallback (default: 0.00001)
+
+**Configuration Review**: Before training starts, you'll see these settings and can edit the config file:
+```
+🔍 Key settings:
+   • Learning rate (base): 0.00001
+   • Generator LR: 0.0002
+   • Discriminator LR: 0.0002
+   • Batch size: 8
+   • Epochs: 150
+   • Save step: 1000
+```
+
+### Verified Active Config Settings
+These settings from `models/finetuned/config.json` are **confirmed used** by VITS training:
+- ✅ `lr_gen`, `lr_disc` - Separate learning rates for generator/discriminator
+- ✅ `lr_scheduler_gen`, `lr_scheduler_gen_params` - Generator LR scheduler
+- ✅ `lr_scheduler_disc`, `lr_scheduler_disc_params` - Discriminator LR scheduler
+- ✅ `optimizer`, `optimizer_params` - Optimizer configuration (AdamW)
+- ✅ `batch_size`, `eval_batch_size` - Batch sizes
+- ✅ `epochs`, `num_epochs` - Training epochs
+- ✅ `grad_clip` - Gradient clipping thresholds [gen, disc]
+- ✅ `audio.*` - All audio processing settings
+- ✅ `model_args.*` - All model architecture parameters
+- ✅ **Loss weights** (all configurable):
+  - `dur_loss_alpha` - Duration predictor loss weight (default: 1.0)
+  - `kl_loss_alpha` - KL divergence loss weight (default: 1.0)
+  - `disc_loss_alpha` - Discriminator loss weight (default: 1.0)
+  - `gen_loss_alpha` - Generator loss weight (default: 1.0)
+  - `feat_loss_alpha` - Feature matching loss weight (default: 1.0)
+  - `mel_loss_alpha` - Mel spectrogram loss weight (default: 45.0)
+  - `speaker_encoder_loss_alpha` - Speaker encoder loss weight (default: 1.0)
+- ✅ All dataset, phoneme, and text processing settings
+
+### Settings That May Be Ignored
+- ⚠️ `lr` - Only used if `lr_gen`/`lr_disc` not present (legacy)
+- ⚠️ `lr_decay` - Use scheduler params instead
+- ⚠️ `use_noise_augment` - Controlled by VITS internals
 
 ## 🚀 Quick Reference
 
@@ -296,6 +356,15 @@ python scripts/train.py --dataset data/datasets/my_dataset
 ```
 
 ## 📅 November 2025 Updates
+
+### Text Normalization with NeMo (2025-11-18)
+- **NVIDIA NeMo Integration**: Added text normalization for VITS-compatible metadata
+- **Metadata Format Change**: Now generates `file|raw_text|normalized_text` format
+- **Singleton Normalizer**: Expensive initialization done once at module level
+- **Batch Processing**: Efficient batch normalization of all texts
+- **Automatic Expansion**: Numbers, dates, currency, abbreviations converted to spoken form
+- **Testing Script**: Added `scripts/test_text_normalization.py` for verification
+- **Module**: `src/utils/text_normalizer.py` with `normalize_text()` and `normalize_batch()`
 
 ### Main Pipeline Implementation (2025-11-11)
 - **New `main.py`**: Complete orchestrated pipeline for download → prepare → verify → train

@@ -90,6 +90,12 @@ The script will detect existing checkpoints and ask if you want to resume. If yo
 }
 ```
 
+**Text Normalization**:
+- Raw transcriptions from WhisperX are normalized using NVIDIA NeMo
+- Expands abbreviations, numbers, dates, currency, etc. into spoken form
+- NeMo normalizer is initialized once at module level (expensive operation)
+- Batch normalization is used for efficiency during dataset preparation
+
 ### `configs/training.json` - Training Hyperparameters
 ```json
 {
@@ -101,6 +107,11 @@ The script will detect existing checkpoints and ask if you want to resume. If yo
   "preprocess_audio": true
 }
 ```
+
+**Note**: The actual VITS config created during training includes additional settings:
+- `lr_gen`: Generator learning rate (default: 0.0002)
+- `lr_disc`: Discriminator learning rate (default: 0.0002)
+- These are displayed during config review and can be edited before training starts
 
 ## Command-Line Options
 
