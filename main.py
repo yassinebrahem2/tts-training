@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from src.pipeline.download import download_youtube_audio, download_multiple_youtube_audios
+from src.pipeline.concatenate import concatenate_audio_chunks, cleanup_concatenated_files, validate_concatenation_config
 from src.pipeline.dataset import prepare_dataset
 from src.training.finetuner import CoquiFineTuner
 from src.utils.audio_verification import verify_dataset_silence, remove_failed_segments
@@ -42,6 +43,25 @@ def ask_yes_no(question: str, default: bool = False) -> bool:
         if response in ['n', 'no']:
             return False
         print("Please answer 'y' or 'n'")
+
+
+def ask_audio_source() -> str:
+    """Ask user to select audio source type"""
+    print("\n" + "="*70)
+    print("SELECT AUDIO SOURCE")
+    print("="*70)
+    print("1) YouTube videos")
+    print("2) Pre-downloaded audio files")
+    print()
+    
+    while True:
+        response = input("Select audio source (1 or 2): ").strip()
+        if response == '1':
+            return 'youtube'
+        elif response == '2':
+            return 'files'
+        else:
+            print("Please enter 1 or 2")
 
 
 def find_latest_checkpoint(output_dir: Path) -> Path:
@@ -107,6 +127,11 @@ def main():
         help="Skip YouTube download step"
     )
     parser.add_argument(
+        "--skip-concatenate",
+        action="store_true",
+        help="Skip audio concatenation step (for pre-downloaded files)"
+    )
+    parser.add_argument(
         "--skip-prepare",
         action="store_true",
         help="Skip dataset preparation step"
@@ -139,67 +164,152 @@ def main():
     else:
         youtube_urls = pipeline_config.get("youtube_urls", [])
     
-    if not youtube_urls:
-        print("\n❌ No YouTube URLs provided!")
-        print("   Add 'youtube_urls' to configs/pipeline.json")
-        print("   or provide --url or --urls arguments")
-        sys.exit(1)
+    # Determine audio source
+    audio_source = pipeline_config.get("audio_source", "youtube")
     
-    # Check for placeholder URLs
-    placeholder_urls = [
-        "https://www.youtube.com/watch?v=YOUR_VIDEO_ID",
-        "https://youtu.be/YOUR_VIDEO_ID"
-    ]
-    if any(url in placeholder_urls for url in youtube_urls):
-        print("\n⚠️  WARNING: Using default/example YouTube URL!")
-        print("   Please update 'youtube_urls' in configs/pipeline.json")
-        print("   or provide --url/--urls arguments")
-        if not ask_yes_no("\nContinue anyway?", default=False):
-            print("Exiting...")
-            sys.exit(0)
+    # If not skipping download/concatenate, ask user to confirm or select source
+    if not args.skip_download and not args.skip_concatenate:
+        # Interactive selection if in config mode
+        if audio_source not in ["youtube", "files"]:
+            audio_source = ask_audio_source()
+        else:
+            # Confirm the configured source
+            print(f"\n📋 Configured audio source: {audio_source}")
+            if not ask_yes_no(f"Use {audio_source} as audio source?", default=True):
+                audio_source = ask_audio_source()
+    
+    # Validate source-specific requirements
+    if audio_source == "youtube":
+        if not youtube_urls:
+            print("\n❌ No YouTube URLs provided!")
+            print("   Add 'youtube_urls' to configs/pipeline.json")
+            print("   or provide --url or --urls arguments")
+            sys.exit(1)
+        
+        # Check for placeholder URLs
+        placeholder_urls = [
+            "https://www.youtube.com/watch?v=YOUR_VIDEO_ID",
+            "https://youtu.be/YOUR_VIDEO_ID"
+        ]
+        if any(url in placeholder_urls for url in youtube_urls):
+            print("\n⚠️  WARNING: Using default/example YouTube URL!")
+            print("   Please update 'youtube_urls' in configs/pipeline.json")
+            print("   or provide --url/--urls arguments")
+            if not ask_yes_no("\nContinue anyway?", default=False):
+                print("Exiting...")
+                sys.exit(0)
+    elif audio_source == "files":
+        # Validate concatenation config
+        concat_config = dataset_config.get("audio_concatenation", {})
+        if not concat_config.get("enabled", False):
+            print("\n⚠️  Audio concatenation is not enabled in dataset.json")
+            if ask_yes_no("Enable it now?", default=True):
+                concat_config["enabled"] = True
+            else:
+                print("Cannot proceed without concatenation config")
+                sys.exit(1)
+        
+        if not validate_concatenation_config(concat_config):
+            print("\n❌ Invalid concatenation configuration!")
+            print("   Please check configs/dataset.json -> audio_concatenation")
+            sys.exit(1)
     
     raw_audio_dir = Path(pipeline_config.get("raw_audio_dir", "data/raw"))
     dataset_path = Path(pipeline_config["dataset_path"])
     output_model_dir = Path(pipeline_config["output_model_dir"])
     
     # ========================================================================
-    # STEP 1: DOWNLOAD AUDIO
+    # STEP 1: ACQUIRE AUDIO (YouTube or Concatenation)
     # ========================================================================
     
     audio_files = []
     
-    if not args.skip_download:
-        print("\n" + "=" * 70)
-        print("STEP 1: DOWNLOAD AUDIO")
-        print("=" * 70)
-        print(f"📥 Videos to process: {len(youtube_urls)}")
-        
-        # Download all videos
-        audio_files = download_multiple_youtube_audios(youtube_urls, str(raw_audio_dir))
-        
-        if not audio_files:
-            print("\n❌ No audio files were downloaded!")
-            sys.exit(1)
+    if audio_source == "youtube":
+        # YouTube download workflow
+        if not args.skip_download:
+            print("\n" + "=" * 70)
+            print("STEP 1: DOWNLOAD AUDIO FROM YOUTUBE")
+            print("=" * 70)
+            print(f"📥 Videos to process: {len(youtube_urls)}")
             
-        print(f"\n✅ Downloaded {len(audio_files)} audio file(s)")
-        for audio_file in audio_files:
-            print(f"   • {audio_file}")
-    else:
-        print("\n⏭️  Skipping download step (--skip-download)")
-        # Find existing audio files in raw_audio_dir
-        if raw_audio_dir.exists():
-            audio_files = [str(f) for f in raw_audio_dir.glob("*.wav")]
+            # Download all videos
+            audio_files = download_multiple_youtube_audios(youtube_urls, str(raw_audio_dir))
+            
             if not audio_files:
-                print(f"❌ No audio files found in: {raw_audio_dir}")
-                print("   Remove --skip-download flag or provide audio files")
+                print("\n❌ No audio files were downloaded!")
                 sys.exit(1)
-            print(f"✓ Found {len(audio_files)} existing audio file(s):")
+                
+            print(f"\n✅ Downloaded {len(audio_files)} audio file(s)")
             for audio_file in audio_files:
                 print(f"   • {audio_file}")
         else:
-            print(f"❌ Audio directory not found: {raw_audio_dir}")
-            print("   Remove --skip-download flag or create directory with audio files")
-            sys.exit(1)
+            print("\n⏭️  Skipping download step (--skip-download)")
+            # Find existing audio files in raw_audio_dir
+            if raw_audio_dir.exists():
+                audio_files = [str(f) for f in raw_audio_dir.glob("*.wav")]
+                if not audio_files:
+                    print(f"❌ No audio files found in: {raw_audio_dir}")
+                    print("   Remove --skip-download flag or provide audio files")
+                    sys.exit(1)
+                print(f"✓ Found {len(audio_files)} existing audio file(s):")
+                for audio_file in audio_files:
+                    print(f"   • {audio_file}")
+            else:
+                print(f"❌ Audio directory not found: {raw_audio_dir}")
+                print("   Remove --skip-download flag or create directory with audio files")
+                sys.exit(1)
+    
+    elif audio_source == "files":
+        # Pre-downloaded files concatenation workflow
+        if not args.skip_concatenate:
+            print("\n" + "=" * 70)
+            print("STEP 1: CONCATENATE PRE-DOWNLOADED AUDIO FILES")
+            print("=" * 70)
+            
+            concat_config = dataset_config.get("audio_concatenation", {})
+            
+            print(f"📂 Input directory: {concat_config['input_dir']}")
+            print(f"📋 File pattern: {concat_config['file_pattern']}")
+            print(f"⏱️  Target chunk duration: {concat_config['target_chunk_duration_minutes']} minutes")
+            print(f"🔇 Silence between files: {concat_config['silence_between_files_ms']}ms")
+            
+            # Run concatenation
+            audio_files = concatenate_audio_chunks(
+                input_dir=concat_config["input_dir"],
+                output_dir=concat_config["temp_output_dir"],
+                file_pattern=concat_config.get("file_pattern", "*.mp3"),
+                target_duration_minutes=concat_config.get("target_chunk_duration_minutes", 60),
+                silence_duration_ms=concat_config.get("silence_between_files_ms", 500),
+                sort_order=concat_config.get("sort_order", "filename"),
+                max_files_per_chunk=concat_config.get("max_files_per_chunk")
+            )
+            
+            if not audio_files:
+                print("\n❌ No audio chunks were created!")
+                sys.exit(1)
+            
+            print(f"\n✅ Created {len(audio_files)} concatenated chunk(s)")
+            for audio_file in audio_files:
+                print(f"   • {audio_file}")
+        else:
+            print("\n⏭️  Skipping concatenation step (--skip-concatenate)")
+            # Find existing concatenated chunks
+            concat_config = dataset_config.get("audio_concatenation", {})
+            concat_dir = Path(concat_config.get("temp_output_dir", "data/raw/concatenated"))
+            
+            if concat_dir.exists():
+                audio_files = [str(f) for f in concat_dir.glob("concatenated_chunk_*.wav")]
+                if not audio_files:
+                    print(f"❌ No concatenated chunks found in: {concat_dir}")
+                    print("   Remove --skip-concatenate flag or create chunks first")
+                    sys.exit(1)
+                print(f"✓ Found {len(audio_files)} existing concatenated chunk(s):")
+                for audio_file in audio_files:
+                    print(f"   • {audio_file}")
+            else:
+                print(f"❌ Concatenation directory not found: {concat_dir}")
+                print("   Remove --skip-concatenate flag or run concatenation first")
+                sys.exit(1)
     
     # ========================================================================
     # STEP 2: PREPARE DATASET
@@ -586,6 +696,18 @@ def main():
     # ========================================================================
     # DONE
     # ========================================================================
+    
+    # Cleanup temporary concatenated files if configured
+    if audio_source == "files":
+        concat_config = dataset_config.get("audio_concatenation", {})
+        if concat_config.get("cleanup_temp_files", False):
+            print("\n" + "=" * 70)
+            print("CLEANING UP TEMPORARY FILES")
+            print("=" * 70)
+            cleanup_concatenated_files(
+                output_dir=concat_config["temp_output_dir"],
+                chunk_prefix="concatenated_chunk"
+            )
     
     print("\n" + "=" * 70)
     print("✅ PIPELINE COMPLETE!")

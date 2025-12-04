@@ -25,6 +25,18 @@
     "alignment_mode": "word",
     "language": "en",
     "compute_type": "auto"
+  },
+  
+  "audio_concatenation": {
+    "enabled": true,
+    "input_dir": "data/raw/matthew_dataset",
+    "file_pattern": "*.mp3",
+    "target_chunk_duration_minutes": 60,
+    "silence_between_files_ms": 500,
+    "sort_order": "filename",
+    "temp_output_dir": "data/raw/concatenated",
+    "cleanup_temp_files": false,
+    "max_files_per_chunk": null
   }
 }
 
