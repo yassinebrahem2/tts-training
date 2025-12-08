@@ -4,6 +4,15 @@
   "num_epochs": 150,
   "learning_rate": 0.00001,
   "gpu_id": 0,
-  "preprocess_audio": true
+  "preprocess_audio": true,
+  "layer_control": {
+    "freeze_encoder": false,
+    "freeze_DP": false,
+    "freeze_PE": false,
+    "freeze_flow_decoder": false,
+    "freeze_waveform_decoder": false,
+    "reinit_DP": false,
+    "reinit_text_encoder": false
+  }
 }
 

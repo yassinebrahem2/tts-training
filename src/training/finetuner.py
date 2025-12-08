@@ -11,11 +11,34 @@ from typing import Optional, Tuple
 class CoquiFineTuner:
     """Fine-tune Coqui TTS models on custom datasets"""
     
-    def __init__(self, dataset_path: str, output_dir: str, pretrained_model: str = "tts_models/en/ljspeech/vits", sample_rate: int = 44100):
+    def __init__(
+        self, 
+        dataset_path: str, 
+        output_dir: str, 
+        pretrained_model: str = "tts_models/en/ljspeech/vits", 
+        sample_rate: int = 44100,
+        freeze_encoder: bool = False,
+        freeze_DP: bool = False,
+        freeze_PE: bool = False,
+        freeze_flow_decoder: bool = False,
+        freeze_waveform_decoder: bool = False,
+        reinit_DP: bool = False,
+        reinit_text_encoder: bool = False
+    ):
         self.dataset_path = Path(dataset_path)
         self.output_dir = Path(output_dir)
         self.pretrained_model = pretrained_model
         self.sample_rate = sample_rate
+        
+        # Layer control parameters for two-stage training
+        self.freeze_encoder = freeze_encoder
+        self.freeze_DP = freeze_DP
+        self.freeze_PE = freeze_PE
+        self.freeze_flow_decoder = freeze_flow_decoder
+        self.freeze_waveform_decoder = freeze_waveform_decoder
+        self.reinit_DP = reinit_DP
+        self.reinit_text_encoder = reinit_text_encoder
+        
         self.output_dir.mkdir(parents=True, exist_ok=True)
         
     def validate_dataset(self) -> Tuple[int, int]:
@@ -58,11 +81,19 @@ class CoquiFineTuner:
             print("   Install with: pip install librosa soundfile")
             return
         
+        # Move original files to wavs_raw, process into wavs
         wavs_dir = self.dataset_path / "wavs"
-        processed_dir = self.dataset_path / "wavs_processed"
-        processed_dir.mkdir(exist_ok=True)
+        wavs_raw_dir = self.dataset_path / "wavs_raw"
         
-        audio_files = list(wavs_dir.glob("*.wav"))
+        # Rename wavs to wavs_raw
+        if wavs_dir.exists() and not wavs_raw_dir.exists():
+            wavs_dir.rename(wavs_raw_dir)
+            wavs_dir.mkdir(exist_ok=True)
+            print(f"✓ Moved original files to {wavs_raw_dir}")
+        elif not wavs_raw_dir.exists():
+            raise FileNotFoundError(f"Original wavs directory not found!")
+        
+        audio_files = list(wavs_raw_dir.glob("*.wav"))
         
         for i, audio_file in enumerate(audio_files):
             if i % 100 == 0:
@@ -78,27 +109,42 @@ class CoquiFineTuner:
                 # Trim silence
                 y, _ = librosa.effects.trim(y, top_db=20)
                 
-                # Save
-                output_path = processed_dir / audio_file.name
+                # Save to wavs directory (replacing raw)
+                output_path = wavs_dir / audio_file.name
                 sf.write(output_path, y, target_sr)
                 
             except Exception as e:
                 print(f"   ⚠️  Error processing {audio_file.name}: {e}")
         
-        # Update metadata to point to processed files
+        # Update metadata format: remove path prefix and .wav extension
+        # Change from "wavs/00001.wav" or "00001.wav" to "00001"
         metadata_file = self.dataset_path / "metadata.csv"
         with open(metadata_file, 'r', encoding='utf-8') as f:
             lines = f.readlines()
         
         new_lines = []
         for line in lines:
-            new_line = line.replace('wavs/', 'wavs_processed/')
-            new_lines.append(new_line)
+            parts = line.split('|')
+            if len(parts) >= 2:
+                # Clean filename: remove path prefix and .wav extension
+                filename = parts[0]
+                # Remove any directory path
+                if '/' in filename:
+                    filename = filename.split('/')[-1]
+                # Remove .wav extension if present
+                if filename.endswith('.wav'):
+                    filename = filename[:-4]
+                # Reconstruct line with cleaned filename
+                parts[0] = filename
+                new_lines.append('|'.join(parts))
+            else:
+                new_lines.append(line)
         
         with open(metadata_file, 'w', encoding='utf-8') as f:
             f.writelines(new_lines)
         
         print(f"✅ Processed {len(audio_files)} audio files")
+        print(f"✅ Updated metadata.csv format (filename only, no path/extension)")
     
     def download_pretrained_model(self) -> Tuple[str, str]:
         """Download pretrained model"""
@@ -178,11 +224,29 @@ class CoquiFineTuner:
         else:
             # Update sample rate from config
             config["audio"]["sample_rate"] = self.sample_rate
-            
-        config_path = self.output_dir / "config.json"
-        with open(config_path, 'w') as f:
+        
+        # Add layer control parameters to model_args for two-stage training
+        if "model_args" not in config:
+            config["model_args"] = {}
+        
+        config["model_args"].update({
+            "freeze_encoder": self.freeze_encoder,
+            "freeze_DP": self.freeze_DP,
+            "freeze_PE": self.freeze_PE,
+            "freeze_flow_decoder": self.freeze_flow_decoder,
+            "freeze_waveform_decoder": self.freeze_waveform_decoder,
+            "reinit_DP": self.reinit_DP,
+            "reinit_text_encoder": self.reinit_text_encoder
+        })
+        
+        # Save to models/finetuned/config.json first (base config)
+        base_config_path = self.output_dir / "config.json"
+        with open(base_config_path, 'w') as f:
             json.dump(config, f, indent=2)
-        print(f"✅ Config saved to: {config_path}")
+        print(f"✅ Base config saved to: {base_config_path}")
+        
+        # Return base config path (run-specific config will be created during training)
+        config_path = base_config_path
         
         # Pause and ask user if they want to edit the config
         print("\n" + "=" * 60)
@@ -299,14 +363,27 @@ class CoquiFineTuner:
                         print("❌ No valid checkpoints found. Starting from pretrained model.")
                         continue_from_checkpoint = None
         
+        # Load base config from models/finetuned/config.json to get ALL model_args
+        base_config_path = self.output_dir / "config.json"
+        if base_config_path.exists():
+            print(f"📥 Loading base config from: {base_config_path}")
+            with open(base_config_path, 'r', encoding='utf-8') as f:
+                base_config = json.load(f)
+            
+            # Extract ALL model_args from base config
+            if "model_args" in base_config:
+                base_model_args = base_config["model_args"].copy()
+                print(f"🔧 Found {len(base_model_args)} parameters in base config model_args")
+        else:
+            base_model_args = {}
+        
         # Clean the config file
         print("Cleaning config file...")
         with open(config_path, 'r', encoding='utf-8') as f:
             config = json.load(f)
-            
-        # Remove problematic fields
+        
+        # Remove problematic fields (but keep model_args for layer control)
         problematic_fields = [
-            'model_args',
             'discriminator',
             'model_params',
             'disc_scheduler_params',
@@ -315,6 +392,15 @@ class CoquiFineTuner:
         
         for field in problematic_fields:
             config.pop(field, None)
+            
+        # Apply ALL model_args from base config AFTER cleaning
+        if base_model_args:
+            if "model_args" not in config:
+                config["model_args"] = {}
+            # Merge: keep existing model_args from pretrained, then override with base config values
+            config["model_args"].update(base_model_args)
+            print("✅ All model_args from base config applied")
+            print(f"   Total model_args: {len(config['model_args'])}")
             
         # Also clean nested model parameters if they exist
         if 'model' in config:
@@ -471,12 +557,28 @@ class CoquiFineTuner:
         num_epochs: int = 1000, 
         lr: float = 0.00001, 
         gpu_id: int = 0, 
-        skip_training: bool = False
+        skip_training: bool = False,
+        freeze_encoder: bool = False,
+        freeze_DP: bool = False,
+        freeze_PE: bool = False,
+        freeze_flow_decoder: bool = False,
+        freeze_waveform_decoder: bool = False,
+        reinit_DP: bool = False,
+        reinit_text_encoder: bool = False
     ) -> None:
         """Run the complete fine-tuning pipeline"""
         print("=" * 60)
         print("🎤 COQUI TTS FINE-TUNING PIPELINE")
         print("=" * 60)
+        
+        # Update layer control parameters if provided
+        self.freeze_encoder = freeze_encoder
+        self.freeze_DP = freeze_DP
+        self.freeze_PE = freeze_PE
+        self.freeze_flow_decoder = freeze_flow_decoder
+        self.freeze_waveform_decoder = freeze_waveform_decoder
+        self.reinit_DP = reinit_DP
+        self.reinit_text_encoder = reinit_text_encoder
         
         # Step 1: Validate dataset
         self.validate_dataset()

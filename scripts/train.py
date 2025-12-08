@@ -79,6 +79,43 @@ def main():
         help="Path to checkpoint to continue training from"
     )
     
+    # Layer control parameters for two-stage training
+    parser.add_argument(
+        "--freeze-encoder",
+        action="store_true",
+        help="Freeze text encoder during training"
+    )
+    parser.add_argument(
+        "--freeze-DP",
+        action="store_true",
+        help="Freeze duration predictor during training"
+    )
+    parser.add_argument(
+        "--freeze-PE",
+        action="store_true",
+        help="Freeze posterior encoder during training"
+    )
+    parser.add_argument(
+        "--freeze-flow-decoder",
+        action="store_true",
+        help="Freeze flow decoder during training"
+    )
+    parser.add_argument(
+        "--freeze-waveform-decoder",
+        action="store_true",
+        help="Freeze waveform decoder during training"
+    )
+    parser.add_argument(
+        "--reinit-DP",
+        action="store_true",
+        help="Reinitialize duration predictor before training"
+    )
+    parser.add_argument(
+        "--reinit-text-encoder",
+        action="store_true",
+        help="Reinitialize text encoder before training"
+    )
+    
     args = parser.parse_args()
     
     # Load training config if provided
@@ -104,7 +141,14 @@ def main():
         dataset_path=args.dataset,
         output_dir=args.output,
         pretrained_model=args.pretrained,
-        sample_rate=sample_rate
+        sample_rate=sample_rate,
+        freeze_encoder=args.freeze_encoder,
+        freeze_DP=args.freeze_DP,
+        freeze_PE=args.freeze_PE,
+        freeze_flow_decoder=args.freeze_flow_decoder,
+        freeze_waveform_decoder=args.freeze_waveform_decoder,
+        reinit_DP=args.reinit_DP,
+        reinit_text_encoder=args.reinit_text_encoder
     )
     
     if args.resume:
@@ -192,7 +236,14 @@ def main():
             num_epochs=args.epochs,
             lr=args.lr,
             gpu_id=args.gpu,
-            skip_training=args.skip_training
+            skip_training=args.skip_training,
+            freeze_encoder=args.freeze_encoder,
+            freeze_DP=args.freeze_DP,
+            freeze_PE=args.freeze_PE,
+            freeze_flow_decoder=args.freeze_flow_decoder,
+            freeze_waveform_decoder=args.freeze_waveform_decoder,
+            reinit_DP=args.reinit_DP,
+            reinit_text_encoder=args.reinit_text_encoder
         )
 
 

@@ -69,7 +69,13 @@ def find_latest_checkpoint(output_dir: Path) -> Path:
     Find the latest valid checkpoint in output directory.
     Prefers second-to-last checkpoint (assumes last one might be corrupted from interruption).
     """
-    training_dirs = list(output_dir.glob("finetune_custom-*"))
+    # Search for any subdirectory containing checkpoints (not just finetune_custom-*)
+    training_dirs = []
+    if output_dir.exists():
+        for subdir in output_dir.iterdir():
+            if subdir.is_dir() and list(subdir.glob("checkpoint_*.pth")):
+                training_dirs.append(subdir)
+    
     if not training_dirs:
         return None
     
@@ -579,15 +585,25 @@ def main():
     # ========================================================================
     
     if not args.skip_train:
-        print("\n" + "=" * 70)
+        print("\n" + "="*70)
         print("STEP 3: TRAIN MODEL")
-        print("=" * 70)
+        print("="*70)
         
-        # Create fine-tuner instance
+        # Extract layer control parameters from training config
+        layer_control = training_config.get("layer_control", {})
+        
+        # Create fine-tuner instance with layer control parameters
         finetuner = CoquiFineTuner(
             dataset_path=str(dataset_path),
             output_dir=str(output_model_dir),
-            pretrained_model=training_config["pretrained_model"]
+            pretrained_model=training_config["pretrained_model"],
+            freeze_encoder=layer_control.get("freeze_encoder", False),
+            freeze_DP=layer_control.get("freeze_DP", False),
+            freeze_PE=layer_control.get("freeze_PE", False),
+            freeze_flow_decoder=layer_control.get("freeze_flow_decoder", False),
+            freeze_waveform_decoder=layer_control.get("freeze_waveform_decoder", False),
+            reinit_DP=layer_control.get("reinit_DP", False),
+            reinit_text_encoder=layer_control.get("reinit_text_encoder", False)
         )
         
         # Check for existing checkpoints
