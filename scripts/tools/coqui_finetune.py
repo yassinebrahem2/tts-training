@@ -59,11 +59,19 @@ class CoquiFineTuner:
             print("   Install with: pip install librosa soundfile")
             return
         
+        # Move original files to wavs_raw, process into wavs
         wavs_dir = self.dataset_path / "wavs"
-        processed_dir = self.dataset_path / "wavs_processed"
-        processed_dir.mkdir(exist_ok=True)
+        wavs_raw_dir = self.dataset_path / "wavs_raw"
         
-        audio_files = list(wavs_dir.glob("*.wav"))
+        # Rename wavs to wavs_raw
+        if wavs_dir.exists() and not wavs_raw_dir.exists():
+            wavs_dir.rename(wavs_raw_dir)
+            wavs_dir.mkdir(exist_ok=True)
+            print(f"✓ Moved original files to {wavs_raw_dir}")
+        elif not wavs_raw_dir.exists():
+            raise FileNotFoundError(f"Original wavs directory not found!")
+        
+        audio_files = list(wavs_raw_dir.glob("*.wav"))
         
         for i, audio_file in enumerate(audio_files):
             if i % 100 == 0:
@@ -79,27 +87,42 @@ class CoquiFineTuner:
                 # Trim silence
                 y, _ = librosa.effects.trim(y, top_db=20)
                 
-                # Save
-                output_path = processed_dir / audio_file.name
+                # Save to wavs directory (replacing raw)
+                output_path = wavs_dir / audio_file.name
                 sf.write(output_path, y, target_sr)
                 
             except Exception as e:
                 print(f"   ⚠️  Error processing {audio_file.name}: {e}")
         
-        # Update metadata to point to processed files
+        # Update metadata format: remove path prefix and .wav extension
+        # Change from "wavs/00001.wav" or "00001.wav" to "00001"
         metadata_file = self.dataset_path / "metadata.csv"
         with open(metadata_file, 'r', encoding='utf-8') as f:
             lines = f.readlines()
         
         new_lines = []
         for line in lines:
-            new_line = line.replace('wavs/', 'wavs_processed/')
-            new_lines.append(new_line)
+            parts = line.split('|')
+            if len(parts) >= 2:
+                # Clean filename: remove path prefix and .wav extension
+                filename = parts[0]
+                # Remove any directory path
+                if '/' in filename:
+                    filename = filename.split('/')[-1]
+                # Remove .wav extension if present
+                if filename.endswith('.wav'):
+                    filename = filename[:-4]
+                # Reconstruct line with cleaned filename
+                parts[0] = filename
+                new_lines.append('|'.join(parts))
+            else:
+                new_lines.append(line)
         
         with open(metadata_file, 'w', encoding='utf-8') as f:
             f.writelines(new_lines)
         
         print(f"✅ Processed {len(audio_files)} audio files")
+        print(f"✅ Updated metadata.csv format (filename only, no path/extension)")
     
     def download_pretrained_model(self):
         """Download pretrained model"""
