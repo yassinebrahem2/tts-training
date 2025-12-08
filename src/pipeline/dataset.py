@@ -1116,7 +1116,10 @@ def verify_alignment(dataset_dir: str) -> None:
         filename, raw_text, normalized_text = parts
         
         # Handle filename - remove .wav extension if present
-        # Metadata might have: "00000" or "00000.wav" or "wavs_processed/00000.wav"
+        # Metadata format: just "00000" (filename without path or extension)
+        # Clean filename: remove path if present, remove .wav if present
+        if '/' in filename:
+            filename = filename.split('/')[-1]  # Remove directory path
         if filename.endswith('.wav'):
             filename = filename[:-4]  # Remove .wav extension
         
