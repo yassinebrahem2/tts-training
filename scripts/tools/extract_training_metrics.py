@@ -77,23 +77,21 @@ def parse_log_file(log_path):
                 'timestamp': timestamp
             }
             
-            # Extract all metrics using regex
-            metric_pattern = r'\| > (\w+): ([\d.e\-]+(?:, device=\'cuda:\d+\')?)?\s+\(([\d.e\-]+(?:, device=\'cuda:\d+\')?)?\)'
+            # Extract all metrics using regex (includes tensor values like grad_norm)
+            metric_pattern = r'\| > (\w+): (?:tensor\()?([0-9.e\-]+)(?:, device=\'cuda:\d+\'\))?\s+\((?:tensor\()?([0-9.e\-]+)(?:, device=\'cuda:\d+\'\))?\)'
             for metric_match in re.finditer(metric_pattern, metrics_text):
                 metric_name = metric_match.group(1)
                 current_value = metric_match.group(2)
                 avg_value = metric_match.group(3)
                 
-                # Clean tensor values (remove device info)
+                # Convert to float
                 if current_value:
-                    current_value = re.sub(r', device=.*', '', current_value)
                     try:
                         current_value = float(current_value)
                     except ValueError:
                         continue
                 
                 if avg_value:
-                    avg_value = re.sub(r', device=.*', '', avg_value)
                     try:
                         avg_value = float(avg_value)
                     except ValueError:
