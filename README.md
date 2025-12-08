@@ -77,43 +77,58 @@ pip install yt-dlp
 
 ## Usage
 
-### Quick Start - Full Pipeline (Recommended)
+### Quick Start - Interactive Menu (Recommended)
 
-**Use `main.py` for the complete automated workflow:**
+**Use `main.py` for an interactive menu-driven interface:**
 
 ```bash
 python main.py
 ```
 
-This will:
-1. Download audio from YouTube (if not already downloaded)
-2. Prepare dataset with word-boundary alignment (if not already prepared)
-3. **Automatically verify silence** in all audio segments
-4. **Ask to remove failed segments** (improves training quality)
-5. Train/fine-tune the model (with checkpoint resume support)
+This launches a menu system where you can:
+- **Data Pipeline**: Download from YouTube, concatenate audio files, prepare datasets
+- **Training**: Start fresh training or resume from checkpoints
+- **Run Full Pipeline**: Execute complete workflow (download → prepare → train)
+- **Reload Configurations**: Refresh configs without restarting
 
-**Configuration:**
-- Edit `configs/pipeline.json` - YouTube URLs (multiple supported), paths, auto-resume settings
-- Edit `configs/dataset.json` - Dataset preparation parameters  
-- Edit `configs/training.json` - Training hyperparameters
+**Benefits of menu-driven interface:**
+- Direct access to any pipeline stage without sequential flow
+- No need to remember command-line arguments
+- Self-documenting - see all available options
+- Perfect for iterative development and debugging
 
-**Multi-video support:**
-The pipeline can download and process multiple videos in one run. Each video is downloaded with its original name, processed separately, and all segments are merged into a single training dataset.
+### Configuration
 
-**Command-line options:**
+**Before running, configure your settings:**
+- `configs/pipeline.json` - YouTube URLs (multiple supported), paths, auto-resume settings
+- `configs/dataset.json` - Dataset preparation parameters  
+- `configs/training.json` - Training hyperparameters
+
+### Legacy CLI Mode (Advanced)
+
+**For automation and scripting, use CLI arguments:**
+
 ```bash
-python main.py --url "https://youtube.com/watch?v=..."  # Override with single YouTube URL
-python main.py --urls "URL1" "URL2" "URL3"            # Override with multiple YouTube URLs
-python main.py --skip-download                          # Skip download step
-python main.py --skip-prepare                          # Skip dataset prep
-python main.py --skip-train                            # Prepare only, no training
+# Full pipeline with arguments
+python main.py --url "https://youtube.com/watch?v=..."
+
+# Multiple videos
+python main.py --urls "URL1" "URL2" "URL3"
+
+# Skip specific steps
+python main.py --skip-download --skip-prepare  # Resume training only
+python main.py --skip-train                    # Prepare dataset only
 ```
 
-**Resume training after interruption:**
-```bash
-python main.py --skip-download --skip-prepare
-```
-The script will detect existing checkpoints and ask if you want to resume.
+**Available CLI arguments:**
+- `--url URL` - Override single YouTube URL from config
+- `--urls URL1 URL2 ...` - Override with multiple YouTube URLs
+- `--skip-download` - Skip download step
+- `--skip-concatenate` - Skip audio concatenation step
+- `--skip-prepare` - Skip dataset preparation
+- `--skip-train` - Skip training step
+
+**Note**: Using any CLI argument triggers legacy sequential mode instead of interactive menu.
 
 **For detailed documentation, see `docs/MAIN_PIPELINE_GUIDE.md`**
 

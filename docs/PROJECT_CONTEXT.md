@@ -324,18 +324,74 @@ These settings from `models/finetuned/config.json` are **confirmed used** by VIT
 - ⚠️ `lr_decay` - Use scheduler params instead
 - ⚠️ `use_noise_augment` - Controlled by VITS internals
 
+## 🎯 User Interface Architecture
+
+### Menu-Driven Interface (December 2025)
+
+**Primary Mode**: Interactive menu system for flexible navigation
+
+**Architecture:**
+- **`src/ui/menu.py`**: Menu system implementation
+  - `Menu` class: Handles display, input, and navigation
+  - `MenuOption` dataclass: Represents menu items with actions or submenus
+  - Support for hierarchical menus (submenus)
+  - Navigation: numbered options, 'b' for back, 'q' for exit
+  - Error handling with graceful menu return
+  
+- **`src/pipeline/orchestrator.py`**: Pipeline orchestration
+  - `PipelineOrchestrator`: Coordinates all pipeline operations
+  - `PipelineState`: Manages configuration and state
+  - Implements action methods for menu options
+  - Separates UI from business logic
+
+- **`main.py`**: Entry point and mode selection
+  - Builds menu structure with `build_main_menu()`
+  - Detects CLI arguments to switch between modes
+  - Legacy CLI mode for backward compatibility
+
+**Design Principles:**
+- **Separation of Concerns**: UI logic separate from pipeline logic
+- **Flexible Navigation**: Jump to any pipeline stage directly
+- **Self-Documenting**: All options visible with descriptions
+- **Error Resilient**: Exceptions caught, return to menu
+- **Backward Compatible**: Legacy CLI mode preserved
+
+**Menu Structure:**
+```
+🎤 TTS TRAINING PIPELINE
+├── Data Pipeline (submenu)
+│   ├── Download from YouTube
+│   ├── Concatenate Audio Files
+│   └── Prepare Dataset
+├── Training (submenu)
+│   ├── Start Fresh Training
+│   └── Resume Training
+├── Run Full Pipeline (sequential)
+└── Reload Configurations
+```
+
 ## 🚀 Quick Reference
 
-### Main Pipeline (Recommended)
+### Interactive Menu Mode (Recommended)
+```bash
+# Launch interactive menu
+python main.py
+
+# Navigate with numbers, 'b' for back, 'q' to exit
+```
+
+### Legacy CLI Mode (Automation)
 ```bash
 # Complete automated workflow: download → prepare → verify → train
-python main.py
+python main.py --url "https://youtube.com/watch?v=..."
 
 # Resume training after interruption
 python main.py --skip-download --skip-prepare
 
-# Use different YouTube URL
-python main.py --url "https://youtube.com/watch?v=..."
+# Multi-video processing
+python main.py --urls "URL1" "URL2" "URL3"
+
+# Note: Any CLI argument triggers legacy mode
 ```
 
 ### Individual Steps (Advanced)
@@ -355,7 +411,19 @@ python scripts/verify_silence.py --dataset data/datasets/my_dataset --verbose
 python scripts/train.py --dataset data/datasets/my_dataset
 ```
 
-## 📅 November 2025 Updates
+## 📅 Recent Updates
+
+### Menu-Driven Interface (December 2025)
+- **Interactive Menu System**: New primary interface for flexible pipeline navigation
+- **Hierarchical Menus**: Submenus for data pipeline and training operations
+- **Direct Access**: Jump to any pipeline stage without sequential flow
+- **Error Handling**: Graceful exception handling with menu return
+- **Backward Compatibility**: Legacy CLI mode preserved for automation
+- **Separation of Concerns**: UI module (`src/ui/`) separate from pipeline logic
+- **Module Structure**:
+  - `src/ui/menu.py`: Menu system (Menu, MenuOption classes)
+  - `src/pipeline/orchestrator.py`: Pipeline orchestration
+  - `main.py`: Entry point with mode detection
 
 ### Text Normalization with NeMo (2025-11-18)
 - **NVIDIA NeMo Integration**: Added text normalization for VITS-compatible metadata

@@ -2,51 +2,91 @@
 
 ## Overview
 
-`main.py` is the complete automated TTS training pipeline that orchestrates:
-1. **Download** - YouTube audio download
-2. **Prepare** - Dataset preparation with word-boundary alignment
-3. **Train** - Model fine-tuning with checkpoint resume support
+`main.py` is the complete TTS training pipeline orchestrator with two operational modes:
+
+1. **Interactive Menu Mode** (Default) - User-friendly menu-driven interface
+2. **Legacy CLI Mode** - Automated sequential pipeline for scripting
+
+## Architecture
+
+### Menu-Driven Interface (Recommended)
+
+Provides a hierarchical menu system for flexible navigation:
+
+```
+🎤 TTS TRAINING PIPELINE
+├── 1) Data Pipeline
+│   ├── Download from YouTube
+│   ├── Concatenate Audio Files
+│   └── Prepare Dataset
+├── 2) Training
+│   ├── Start Fresh Training
+│   └── Resume Training
+├── 3) Run Full Pipeline (sequential workflow)
+└── 4) Reload Configurations
+```
+
+**Key Benefits:**
+- Direct access to any stage without sequential flow
+- No command-line arguments to remember
+- Perfect for development and debugging
+- Self-documenting interface
+- Error handling with graceful return to menu
+
+### Legacy CLI Mode
+
+Sequential pipeline triggered by CLI arguments for automation and scripting.
 
 ## Quick Start
 
-### Multi-Video Processing
-
-The pipeline supports downloading and processing multiple YouTube videos in a single run. Each video:
-- Is downloaded with its original YouTube title as the filename
-- Is processed separately through transcription and segmentation
-- Has its segments merged into a single combined dataset
-- All segments are numbered sequentially across all videos
-
-Simply add multiple URLs to the `youtube_urls` array in `configs/pipeline.json` or use the `--urls` flag.
-
-### First Time Training
+### Interactive Menu (Default)
 
 ```bash
 # 1. Configure your settings
-# Edit configs/pipeline.json - Set your YouTube URL
+# Edit configs/pipeline.json - Set your YouTube URLs
 # Edit configs/dataset.json - Adjust dataset parameters (optional)
 # Edit configs/training.json - Adjust training hyperparameters (optional)
 
-# 2. Run the full pipeline
+# 2. Launch interactive menu
 python main.py
+```
+
+Navigate using number keys:
+- Select options with numbers (1, 2, 3, etc.)
+- Press 'b' to go back to previous menu
+- Press 'q' to exit program
+
+The menu system:
+- Shows all available options with descriptions
+- Handles errors gracefully (returns to menu)
+- Confirms before destructive operations
+- Supports keyboard interrupt (Ctrl+C)
+
+### Legacy CLI Mode (For Automation)
+
+**First Time Training:**
+```bash
+python main.py --url "https://youtube.com/watch?v=..."
+```
+
+**Resume Training After Interruption:**
+```bash
+python main.py --skip-download --skip-prepare
+```
+
+**Multi-Video Processing:**
+```bash
+python main.py --urls "URL1" "URL2" "URL3"
 ```
 
 The script will:
 - Ask before downloading if file exists
 - Ask before reprocessing if dataset exists
-- **Automatically verify silence** in all audio segments after preparation
+- **Automatically verify silence** in all audio segments
 - **Ask to remove failed segments** (improves training quality)
 - Auto-detect checkpoints and ask if you want to resume
 
-### Resume Training After Interruption
-
-```bash
-python main.py --skip-download --skip-prepare
-```
-
-The script will detect existing checkpoints and ask if you want to resume. If you resume:
-- **Epoch tracking is automatic** - If you trained 100/1000 epochs and stop, resuming will continue from epoch 100 to 1000 (not start over)
-- Uses the **second-to-last checkpoint** (safer, as the last one might be corrupt from interruption)
+**Note:** Using any CLI argument (--url, --skip-*, etc.) automatically triggers legacy mode instead of the interactive menu.
 
 ## Configuration Files
 
@@ -113,18 +153,25 @@ The script will detect existing checkpoints and ask if you want to resume. If yo
 - `lr_disc`: Discriminator learning rate (default: 0.0002)
 - These are displayed during config review and can be edited before training starts
 
-## Command-Line Options
+## Command-Line Options (Legacy Mode)
+
+**Using any CLI argument triggers legacy sequential mode instead of interactive menu.**
 
 ```bash
 python main.py [OPTIONS]
 
 Options:
-  --url URL              Override single YouTube URL from config
-  --urls URL1 URL2 ...   Override with multiple YouTube URLs from config
-  --skip-download        Skip YouTube download step
-  --skip-prepare         Skip dataset preparation step
-  --skip-train           Skip training (prepare only)
+  --url URL                Override single YouTube URL from config
+  --urls URL1 URL2 ...     Override with multiple YouTube URLs
+  --skip-download          Skip YouTube download step
+  --skip-concatenate       Skip audio concatenation step
+  --skip-prepare           Skip dataset preparation step
+  --skip-train             Skip training (prepare only)
 ```
+
+**Mode Selection:**
+- No arguments → Interactive menu mode
+- Any argument → Legacy sequential pipeline mode
 
 ## Common Workflows
 
