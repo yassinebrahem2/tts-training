@@ -7,6 +7,6 @@
   ],
   "raw_audio_dir": "data/raw",
   "dataset_path": "data/datasets/my_dataset",
-  "output_model_dir": "models/finetuned",
+  "output_model_dir": "models/run6_stage1_extended",
   "auto_resume_training": false
 }

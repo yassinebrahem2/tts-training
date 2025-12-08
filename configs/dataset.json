@@ -3,7 +3,7 @@
   "whisper_model_size": "base",
   "demo_mode": false,
   "demo_length_minutes": 10,
-  "sample_rate": 48000,
+  "sample_rate": 22050,
   "min_phrase_length_ms": 2000,
   "max_phrase_length_ms": 15000,
   
@@ -20,7 +20,7 @@
   "min_silence_len_ms": 20,
   "min_pause_for_split_sec": 0.3,
   "start_padding_ms": 50,
-  "end_padding_ms": 50,
+  "end_padding_ms": 90,
   "whisperx": {
     "alignment_mode": "word",
     "language": "en",
