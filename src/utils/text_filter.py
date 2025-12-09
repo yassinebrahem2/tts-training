@@ -181,13 +181,14 @@ def detect_phrase_repetition(text: str, phrase_length: Optional[int] = None, max
 def detect_character_spam(text: str, min_length: Optional[int] = None) -> Dict:
     """
     Detect character repetition like 'aaaaa', 'hahaha', 'lololol'.
+    Returns exponential penalty for longer repetitions.
     
     Args:
         text: Text to analyze
         min_length: Minimum length of repetition to flag (uses config if None)
     
     Returns:
-        Dict with detection results
+        Dict with detection results and penalty multiplier
     """
     if min_length is None:
         min_length = _get_threshold("character_spam_min_length", 4)
@@ -197,6 +198,7 @@ def detect_character_spam(text: str, min_length: Optional[int] = None) -> Dict:
     
     # Pattern: same character or syllable repeated
     patterns = []
+    max_repetition_length = 0
     
     # Single character repetition (aaaa, !!!!!)
     # Allow short repeated digits in numbers (like 10000) but flag excessive spam (100+ chars)
@@ -213,6 +215,7 @@ def detect_character_spam(text: str, min_length: Optional[int] = None) -> Dict:
                 
                 for match in occurrences:
                     repeated_length = len(match.group())
+                    max_repetition_length = max(max_repetition_length, repeated_length)
                     # Flag if excessively long (20+ repeated digits = spam)
                     if repeated_length >= 20:
                         patterns.append(f"{char * min_length}+")
@@ -221,6 +224,11 @@ def detect_character_spam(text: str, min_length: Optional[int] = None) -> Dict:
             else:
                 # Non-digit characters: flag normally
                 patterns.append(f"{char * min_length}+")
+                # Find length of this repetition
+                pattern_search = re.escape(char) + r'+'
+                matches = re.findall(pattern_search, text_to_check.lower())
+                if matches:
+                    max_repetition_length = max(max_repetition_length, max(len(m) for m in matches))
     
     # Two-char pattern (haha, lolo) - need at least 4 repetitions to avoid false positives
     # This catches "hahahaha" (4x "ha") but not normal words like "ruining" ("in" appears 2x)
@@ -229,24 +237,46 @@ def detect_character_spam(text: str, min_length: Optional[int] = None) -> Dict:
     
     if two_matches:
         patterns.extend([f"{pattern * 3}+" for pattern in set(two_matches)])
+        for pattern in two_matches:
+            # Find actual repetition count
+            pattern_search = f"({re.escape(pattern)})+"
+            matches = re.findall(pattern_search, text_to_check.lower())
+            if matches:
+                max_repetition_length = max(max_repetition_length, max(len(m) * len(pattern) for m in matches))
     
     detected = len(patterns) > 0
     
+    # Calculate exponential penalty based on repetition length
+    # 4-10 chars: 1x (light, like "hahaha")
+    # 11-20: 2x
+    # 21-50: 4x
+    # 51+: 8x (heavy spam)
+    penalty_multiplier = 1
+    if detected:
+        if max_repetition_length > 50:
+            penalty_multiplier = 8
+        elif max_repetition_length > 20:
+            penalty_multiplier = 4
+        elif max_repetition_length > 10:
+            penalty_multiplier = 2
+    
     return {
         "detected": detected,
-        "patterns": patterns if detected else None
+        "patterns": patterns if detected else None,
+        "penalty_multiplier": penalty_multiplier if detected else 0
     }
 
 
 def detect_keyboard_mashing(text: str) -> Dict:
     """
     Detect random keyboard patterns like 'asdfghjkl', 'qwerty'.
+    Returns exponential penalty for more patterns detected.
     
     Args:
         text: Text to analyze
     
     Returns:
-        Dict with detection results and detected patterns
+        Dict with detection results, detected patterns, and penalty multiplier
     """
     text_lower = text.lower().replace(" ", "")
     
@@ -288,9 +318,22 @@ def detect_keyboard_mashing(text: str) -> Dict:
     
     detected = len(detected_patterns) > 0
     
+    # Calculate exponential penalty based on number of patterns
+    # 1-2 patterns: 1x (might be accidental)
+    # 3-5 patterns: 2x
+    # 6+ patterns: 4x (heavy keyboard mashing)
+    penalty_multiplier = 1
+    if detected:
+        pattern_count = len(detected_patterns)
+        if pattern_count >= 6:
+            penalty_multiplier = 4
+        elif pattern_count >= 3:
+            penalty_multiplier = 2
+    
     return {
         "detected": detected,
-        "patterns": detected_patterns if detected else None
+        "patterns": detected_patterns if detected else None,
+        "penalty_multiplier": penalty_multiplier if detected else 0
     }
 
 
@@ -425,20 +468,21 @@ def detect_low_effort(text: str, min_chars: Optional[int] = None) -> Dict:
 def detect_sequential_numbers(text: str, min_sequence: int = 5) -> Dict:
     """
     Detect sequential number patterns like \"1, 2, 3, 4, 5\" or \"418, 419, 420, 421\".
-    These indicate counting/enumeration spam with no linguistic value.
+    Short sequences (5-10) are acceptable for learning, but long sequences are spam.
+    Returns exponential penalty based on sequence length.
     
     Args:
         text: Text to analyze
         min_sequence: Minimum length of sequence to flag (default 5)
     
     Returns:
-        Dict with detection results
+        Dict with detection results and penalty multiplier
     """
     # Extract all numbers from text
     numbers = [int(n) for n in re.findall(r'\b\d+\b', text)]
     
     if len(numbers) < min_sequence:
-        return {"detected": False}
+        return {"detected": False, "penalty_multiplier": 0}
     
     # Check for sequential patterns
     sequential_count = 1
@@ -454,9 +498,27 @@ def detect_sequential_numbers(text: str, min_sequence: int = 5) -> Dict:
     
     detected = max_sequential >= min_sequence
     
+    # Calculate exponential penalty based on sequence length
+    # 5-10: 1x penalty (light)
+    # 11-20: 2x penalty
+    # 21-50: 4x penalty  
+    # 51-100: 8x penalty
+    # 100+: 16x penalty (should drive score to 0)
+    penalty_multiplier = 1
+    if detected:
+        if max_sequential > 100:
+            penalty_multiplier = 16
+        elif max_sequential > 50:
+            penalty_multiplier = 8
+        elif max_sequential > 20:
+            penalty_multiplier = 4
+        elif max_sequential > 10:
+            penalty_multiplier = 2
+    
     return {
         "detected": detected,
-        "sequence_length": max_sequential if detected else None
+        "sequence_length": max_sequential if detected else None,
+        "penalty_multiplier": penalty_multiplier if detected else 0
     }
 
 
@@ -562,9 +624,15 @@ def score_text_quality(text: str, verbose: bool = False) -> Dict:
     if phrase_rep["detected"]:
         score += _get_weight("phrase_repetition", -0.3)
     if keyboard["detected"]:
-        score += _get_weight("keyboard_mashing", -0.5)
+        # Apply exponential penalty based on pattern count
+        base_weight = _get_weight("keyboard_mashing", -0.5)
+        penalty = base_weight * keyboard["penalty_multiplier"]
+        score += penalty
     if char_spam["detected"]:
-        score += _get_weight("character_spam", -0.2)
+        # Apply exponential penalty based on repetition length
+        base_weight = _get_weight("character_spam", -0.2)
+        penalty = base_weight * char_spam["penalty_multiplier"]
+        score += penalty
     if vowel_ratio["abnormal"]:
         score += _get_weight("abnormal_vowel_ratio", -0.15)
     if spam["detected"]:
@@ -572,7 +640,10 @@ def score_text_quality(text: str, verbose: bool = False) -> Dict:
     if low_effort["detected"]:
         score += _get_weight("low_effort_per_flag", -0.1) * len(low_effort["flags"])
     if sequential["detected"]:
-        score += _get_weight("sequential_numbers", -0.4)
+        # Apply exponential penalty based on sequence length
+        base_weight = _get_weight("sequential_numbers", -0.4)
+        penalty = base_weight * sequential["penalty_multiplier"]
+        score += penalty
     if forbidden["detected"]:
         score += _get_weight("forbidden_word", -0.6) * len(forbidden["words"])
     
