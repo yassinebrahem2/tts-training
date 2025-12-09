@@ -267,7 +267,8 @@ def detect_keyboard_mashing(text: str) -> Dict:
             detected_patterns.append(pattern[::-1])
     
     # Check for sequential characters (abc, 123)
-    # Only flag if many sequential patterns (not normal words like "first", "ghost")
+    # Use density-based threshold to account for text length
+    # Normal English has ~1 sequence per 50 chars; spam has much higher density
     sequential_count = 0
     for i in range(len(text_lower) - 2):
         chars = text_lower[i:i+3]
@@ -277,8 +278,12 @@ def detect_keyboard_mashing(text: str) -> Dict:
                 ord(chars[2]) == ord(chars[1]) + 1):
                 sequential_count += 1
     
-    # Require 5+ occurrences (legitimate text has 1-3 from normal words)
-    if sequential_count >= 5:
+    # Calculate density: sequences per 50 characters
+    # Flag if density > 3 sequences per 50 chars (or absolute minimum of 8 for short text)
+    text_length = len(text_lower)
+    density_threshold = max(8, (text_length / 50) * 3)
+    
+    if sequential_count >= density_threshold:
         detected_patterns.append("sequential_chars")
     
     detected = len(detected_patterns) > 0
