@@ -393,7 +393,8 @@ def detect_low_effort(text: str, min_chars: Optional[int] = None) -> Dict:
         flags.append("too_short")
     
     # Single word (excluding punctuation)
-    words = [w for w in text.split() if any(c.isalpha() for c in w)]
+    # Count both alphabetic words and numeric tokens
+    words = [w for w in text.split() if any(c.isalnum() for c in w)]
     if len(words) <= 1:
         flags.append("single_word")
     
@@ -413,6 +414,44 @@ def detect_low_effort(text: str, min_chars: Optional[int] = None) -> Dict:
     return {
         "detected": detected,
         "flags": flags if detected else None
+    }
+
+
+def detect_sequential_numbers(text: str, min_sequence: int = 5) -> Dict:
+    """
+    Detect sequential number patterns like \"1, 2, 3, 4, 5\" or \"418, 419, 420, 421\".
+    These indicate counting/enumeration spam with no linguistic value.
+    
+    Args:
+        text: Text to analyze
+        min_sequence: Minimum length of sequence to flag (default 5)
+    
+    Returns:
+        Dict with detection results
+    """
+    # Extract all numbers from text
+    numbers = [int(n) for n in re.findall(r'\b\d+\b', text)]
+    
+    if len(numbers) < min_sequence:
+        return {"detected": False}
+    
+    # Check for sequential patterns
+    sequential_count = 1
+    max_sequential = 1
+    
+    for i in range(1, len(numbers)):
+        # Check if consecutive numbers differ by 1
+        if numbers[i] == numbers[i-1] + 1:
+            sequential_count += 1
+            max_sequential = max(max_sequential, sequential_count)
+        else:
+            sequential_count = 1
+    
+    detected = max_sequential >= min_sequence
+    
+    return {
+        "detected": detected,
+        "sequence_length": max_sequential if detected else None
     }
 
 
@@ -467,6 +506,7 @@ def score_text_quality(text: str, verbose: bool = False) -> Dict:
     vowel_ratio = detect_vowel_consonant_ratio(text)
     spam = detect_spam_patterns(text)
     low_effort = detect_low_effort(text)
+    sequential = detect_sequential_numbers(text)
     forbidden = detect_forbidden_words(text)
     
     # Collect all flags
@@ -502,6 +542,9 @@ def score_text_quality(text: str, verbose: bool = False) -> Dict:
     if low_effort["detected"]:
         flags.extend([f"low_effort:{f}" for f in low_effort["flags"]])
     
+    if sequential["detected"]:
+        flags.append(f"sequential_numbers:{sequential['sequence_length']}")
+    
     if forbidden["detected"]:
         flags.extend([f"forbidden:{word}" for word in forbidden["words"]])
     
@@ -523,6 +566,8 @@ def score_text_quality(text: str, verbose: bool = False) -> Dict:
         score += _get_weight("spam_per_flag", -0.1) * len(spam["flags"])
     if low_effort["detected"]:
         score += _get_weight("low_effort_per_flag", -0.1) * len(low_effort["flags"])
+    if sequential["detected"]:
+        score += _get_weight("sequential_numbers", -0.4)
     if forbidden["detected"]:
         score += _get_weight("forbidden_word", -0.6) * len(forbidden["words"])
     
@@ -542,7 +587,8 @@ def score_text_quality(text: str, verbose: bool = False) -> Dict:
             "keyboard_mashing": keyboard,
             "vowel_consonant": vowel_ratio,
             "spam_patterns": spam,
-            "low_effort": low_effort
+            "low_effort": low_effort,
+            "sequential_numbers": sequential
         }
     
     return result
