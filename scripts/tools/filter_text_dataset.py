@@ -85,7 +85,15 @@ def analyze_dataset(metadata_path: Path, output_path: Path) -> Dict:
     
     # Analyze each entry
     print("\n🔍 Analyzing text quality...")
+    
+    # Check if auto-exclude is enabled
+    config = load_config()
+    auto_exclude = config.get("auto_exclude_forbidden", False)
+    if auto_exclude:
+        print("⚠️  Auto-exclude forbidden words: ENABLED")
+    
     results = {}
+    auto_excluded_count = 0
     
     for entry in tqdm(entries, desc="Processing", unit="text"):
         file = entry["file"]
@@ -93,12 +101,22 @@ def analyze_dataset(metadata_path: Path, output_path: Path) -> Dict:
         
         score_result = score_text_quality(text, verbose=True)
         
+        # Check if has forbidden words
+        has_forbidden = any(flag.startswith("forbidden:") for flag in score_result["flags"])
+        
+        # Auto-exclude if forbidden words found and auto_exclude is enabled
+        if auto_exclude and has_forbidden:
+            selected = False
+            auto_excluded_count += 1
+        else:
+            selected = score_result["passed"]  # Auto-select passed entries
+        
         results[file] = {
             "text": text,
             "score": score_result["score"],
             "passed": score_result["passed"],
             "flags": score_result["flags"],
-            "selected": score_result["passed"],  # Auto-select passed entries
+            "selected": selected,
             "details": score_result.get("details", {}),
             "notes": ""
         }
@@ -115,6 +133,7 @@ def analyze_dataset(metadata_path: Path, output_path: Path) -> Dict:
         "failed": failed,
         "pass_rate": round(passed / len(results) * 100, 1),
         "avg_score": round(avg_score, 2),
+        "auto_excluded": auto_excluded_count if auto_exclude else 0,
         "results": results
     }
     
@@ -130,6 +149,8 @@ def analyze_dataset(metadata_path: Path, output_path: Path) -> Dict:
     print(f"Total entries:  {len(results)}")
     print(f"Passed:         {passed} ({analysis['pass_rate']}%)")
     print(f"Failed:         {failed}")
+    if auto_excluded_count > 0:
+        print(f"Auto-excluded:  {auto_excluded_count} (forbidden words)")
     print(f"Average score:  {avg_score:.2f}")
     print(f"\nAnalysis saved: {output_path}")
     print("=" * 70)

@@ -102,6 +102,7 @@ def detect_phrase_repetition(text: str, phrase_length: Optional[int] = None, max
     """
     Detect repeated phrases (n-grams) that appear consecutively.
     Only flags if same phrase appears back-to-back, not scattered throughout text.
+    Also detects full sentence repetition patterns like "A B C! A B C! A B C!"
     
     Args:
         text: Text to analyze
@@ -116,12 +117,18 @@ def detect_phrase_repetition(text: str, phrase_length: Optional[int] = None, max
     if max_repeats is None:
         max_repeats = _get_threshold("phrase_repetition_max", 2)
     
-    words = text.lower().split()
+    # Remove punctuation for cleaner matching
+    import string
+    text_clean = text.lower()
+    for punct in string.punctuation:
+        text_clean = text_clean.replace(punct, ' ')
+    
+    words = text_clean.split()
     
     if len(words) < phrase_length * 2:
         return {"detected": False, "max_repeats": 0, "pattern": None}
     
-    # Check for consecutive phrase repetitions
+    # Method 1: Check for consecutive n-gram repetitions
     max_consecutive = 1
     current_consecutive = 1
     repeated_phrase = None
@@ -139,6 +146,28 @@ def detect_phrase_repetition(text: str, phrase_length: Optional[int] = None, max
             current_consecutive = 1
         
         prev_ngram = ngram
+    
+    # Method 2: Check for repeating sentence patterns
+    # Try splitting text into chunks and see if chunks repeat
+    if max_consecutive <= max_repeats:
+        # Try different chunk sizes (3-10 words)
+        for chunk_size in range(3, min(11, len(words) // 2 + 1)):
+            chunks = []
+            for i in range(0, len(words), chunk_size):
+                chunk = " ".join(words[i:i+chunk_size])
+                chunks.append(chunk)
+            
+            # Check if we have repeating consecutive chunks
+            if len(chunks) >= 2:
+                chunk_repeats = 1
+                for i in range(1, len(chunks)):
+                    if chunks[i] == chunks[i-1]:
+                        chunk_repeats += 1
+                        if chunk_repeats > max_consecutive:
+                            max_consecutive = chunk_repeats
+                            repeated_phrase = chunks[i-1]
+                    else:
+                        chunk_repeats = 1
     
     detected = max_consecutive > max_repeats
     

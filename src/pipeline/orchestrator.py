@@ -356,20 +356,38 @@ class PipelineOrchestrator:
         
         print(f"✓ Loaded {len(entries)} entries")
         
+        # Check if auto-exclude is enabled
+        config = self.state.dataset_config.get("text_filtering", {})
+        auto_exclude = config.get("auto_exclude_forbidden", False)
+        if auto_exclude:
+            print("⚠️  Auto-exclude forbidden words: ENABLED")
+        
         # Analyze each entry
         results = {}
+        auto_excluded_count = 0
+        
         for entry in tqdm(entries, desc="Processing", unit="text"):
             file = entry["file"]
             text = entry["text"]
             
             score_result = score_text_quality(text, verbose=True)
             
+            # Check if has forbidden words
+            has_forbidden = any(flag.startswith("forbidden:") for flag in score_result["flags"])
+            
+            # Auto-exclude if forbidden words found and auto_exclude is enabled
+            if auto_exclude and has_forbidden:
+                selected = False
+                auto_excluded_count += 1
+            else:
+                selected = score_result["passed"]
+            
             results[file] = {
                 "text": text,
                 "score": score_result["score"],
                 "passed": score_result["passed"],
                 "flags": score_result["flags"],
-                "selected": score_result["passed"],
+                "selected": selected,
                 "details": score_result.get("details", {}),
                 "notes": ""
             }
@@ -386,6 +404,7 @@ class PipelineOrchestrator:
             "failed": failed,
             "pass_rate": round(passed / len(results) * 100, 1),
             "avg_score": round(avg_score, 2),
+            "auto_excluded": auto_excluded_count if auto_exclude else 0,
             "results": results
         }
         
@@ -394,6 +413,10 @@ class PipelineOrchestrator:
             json.dump(analysis, f, indent=2, ensure_ascii=False)
         
         print(f"✓ Analysis saved: {output_path}")
+        
+        if auto_excluded_count > 0:
+            print(f"🚫 Auto-excluded {auto_excluded_count} entries with forbidden words")
+        
         return analysis
     
     def _show_curation_summary(self, analysis: Dict):
@@ -428,7 +451,17 @@ class PipelineOrchestrator:
     def _interactive_text_review(self, analysis: Dict):
         """Interactive review of text entries"""
         results = analysis["results"]
-        entries = list(results.items())
+        
+        # Filter out auto-excluded entries (forbidden words with selected=False)
+        reviewable = {k: v for k, v in results.items() 
+                      if not (v.get("selected") == False and 
+                             any(flag.startswith("forbidden:") for flag in v.get("flags", [])))}
+        
+        if len(reviewable) < len(results):
+            auto_excluded = len(results) - len(reviewable)
+            print(f"\n🚫 Skipping {auto_excluded} auto-excluded entries (forbidden words)")
+        
+        entries = list(reviewable.items())
         
         # Sort by score (lowest first)
         entries.sort(key=lambda x: x[1]["score"])
