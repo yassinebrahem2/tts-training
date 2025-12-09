@@ -18,6 +18,7 @@ from src.pipeline.dataset import prepare_dataset
 from src.training.finetuner import CoquiFineTuner
 from src.utils.audio_verification import verify_dataset_silence, remove_failed_segments
 from src.utils.metadata import normalize_metadata
+from src.utils.text_filter import score_text_quality
 from src.ui.menu import Menu
 
 
@@ -264,6 +265,258 @@ class PipelineOrchestrator:
         
         print("=" * 70)
         Menu.pause()
+    
+    def curate_text_dataset(self):
+        """Interactive text quality filtering and curation"""
+        print("\n" + "=" * 70)
+        print("TEXT DATASET CURATION")
+        print("=" * 70)
+        
+        # Get metadata file path from config or ask user
+        print("\n📂 Locate metadata file to curate")
+        
+        # Check common locations
+        common_paths = [
+            Path("data/raw/matthew_dataset/dataset_metadata.csv"),
+            self.state.raw_audio_dir / "dataset_metadata.csv",
+        ]
+        
+        metadata_path = None
+        for path in common_paths:
+            if path.exists():
+                print(f"✓ Found: {path}")
+                if Menu.ask_yes_no(f"Use this metadata file?", default=True):
+                    metadata_path = path
+                    break
+        
+        if not metadata_path:
+            # Manual input
+            path_input = input("Enter path to metadata.csv: ").strip()
+            metadata_path = Path(path_input)
+            
+            if not metadata_path.exists():
+                print(f"❌ File not found: {metadata_path}")
+                Menu.pause()
+                return
+        
+        # Determine output paths
+        analysis_path = metadata_path.parent / "text_quality_analysis.json"
+        
+        # Check if analysis exists
+        if analysis_path.exists():
+            print(f"\n✓ Found existing analysis: {analysis_path}")
+            if Menu.ask_yes_no("Load existing analysis?", default=True):
+                print("📂 Loading analysis...")
+                with open(analysis_path, 'r', encoding='utf-8') as f:
+                    analysis = json.load(f)
+                print(f"✓ Loaded analysis for {analysis['total_entries']} entries")
+            else:
+                analysis = self._analyze_text_dataset(metadata_path, analysis_path)
+        else:
+            analysis = self._analyze_text_dataset(metadata_path, analysis_path)
+        
+        # Show summary
+        self._show_curation_summary(analysis)
+        
+        # Interactive review
+        if Menu.ask_yes_no("\nStart interactive review?", default=True):
+            self._interactive_text_review(analysis)
+            
+            # Save updated analysis
+            print("\n💾 Saving updated analysis...")
+            with open(analysis_path, 'w', encoding='utf-8') as f:
+                json.dump(analysis, f, indent=2, ensure_ascii=False)
+            print(f"✓ Saved: {analysis_path}")
+        
+        # Export selection
+        if Menu.ask_yes_no("\nExport selected entries?", default=True):
+            output_dir = metadata_path.parent / "curated"
+            self._export_text_selection(analysis, output_dir)
+        
+        Menu.pause()
+    
+    def _analyze_text_dataset(self, metadata_path: Path, output_path: Path) -> Dict:
+        """Analyze text quality in metadata file"""
+        import csv
+        from tqdm import tqdm
+        
+        print("\n🔍 Analyzing text quality...")
+        
+        # Load metadata
+        entries = []
+        with open(metadata_path, 'r', encoding='utf-8') as f:
+            first_line = f.readline()
+            f.seek(0)
+            delimiter = '|' if '|' in first_line else ','
+            
+            reader = csv.reader(f, delimiter=delimiter)
+            for row in reader:
+                if len(row) >= 2:
+                    entries.append({"file": row[0], "text": row[1]})
+        
+        print(f"✓ Loaded {len(entries)} entries")
+        
+        # Analyze each entry
+        results = {}
+        for entry in tqdm(entries, desc="Processing", unit="text"):
+            file = entry["file"]
+            text = entry["text"]
+            
+            score_result = score_text_quality(text, verbose=True)
+            
+            results[file] = {
+                "text": text,
+                "score": score_result["score"],
+                "passed": score_result["passed"],
+                "flags": score_result["flags"],
+                "selected": score_result["passed"],
+                "details": score_result.get("details", {}),
+                "notes": ""
+            }
+        
+        # Calculate stats
+        passed = sum(1 for r in results.values() if r["passed"])
+        failed = len(results) - passed
+        avg_score = sum(r["score"] for r in results.values()) / len(results)
+        
+        analysis = {
+            "metadata_file": str(metadata_path),
+            "total_entries": len(results),
+            "passed": passed,
+            "failed": failed,
+            "pass_rate": round(passed / len(results) * 100, 1),
+            "avg_score": round(avg_score, 2),
+            "results": results
+        }
+        
+        # Save
+        with open(output_path, 'w', encoding='utf-8') as f:
+            json.dump(analysis, f, indent=2, ensure_ascii=False)
+        
+        print(f"✓ Analysis saved: {output_path}")
+        return analysis
+    
+    def _show_curation_summary(self, analysis: Dict):
+        """Display curation summary"""
+        print("\n" + "=" * 70)
+        print("QUALITY SUMMARY")
+        print("=" * 70)
+        print(f"Total entries:  {analysis['total_entries']}")
+        print(f"Passed:         {analysis['passed']} ({analysis['pass_rate']}%)")
+        print(f"Failed:         {analysis['failed']}")
+        print(f"Average score:  {analysis['avg_score']}")
+        
+        # Show worst examples
+        results = analysis["results"]
+        failed_entries = [(f, r) for f, r in results.items() if not r["passed"]]
+        
+        if failed_entries:
+            failed_entries.sort(key=lambda x: x[1]["score"])
+            print(f"\n❌ Failed Entries (worst {min(5, len(failed_entries))}):\n")
+            
+            for file, result in failed_entries[:5]:
+                text = result["text"]
+                score = result["score"]
+                flags = result["flags"]
+                
+                print(f"[{score:.2f}] {file}")
+                print(f"   Text: {text[:70]}{'...' if len(text) > 70 else ''}")
+                print(f"   Flags: {', '.join(flags)}")
+                print()
+        print("=" * 70)
+    
+    def _interactive_text_review(self, analysis: Dict):
+        """Interactive review of text entries"""
+        results = analysis["results"]
+        entries = list(results.items())
+        
+        # Sort by score (lowest first)
+        entries.sort(key=lambda x: x[1]["score"])
+        
+        print("\n" + "=" * 70)
+        print("INTERACTIVE REVIEW")
+        print("=" * 70)
+        print("Commands: (k)eep, (r)emove, (s)kip, (q)uit")
+        print("=" * 70)
+        
+        index = 0
+        changes_made = 0
+        
+        while index < len(entries):
+            file, result = entries[index]
+            
+            # Display entry
+            print(f"\n[{index + 1}/{len(entries)}]")
+            print(f"File:     {file}")
+            print(f"Score:    {result['score']:.2f}")
+            print(f"Status:   {'✓ SELECTED' if result['selected'] else '✗ EXCLUDED'}")
+            print(f"Text:     {result['text']}")
+            
+            if result['flags']:
+                print(f"Flags:    {', '.join(result['flags'])}")
+            
+            # Get command
+            command = input("\nAction [(k)eep/(r)emove/(s)kip/(q)uit]: ").strip().lower()
+            
+            if command in ['k', 'keep']:
+                if not result['selected']:
+                    result['selected'] = True
+                    changes_made += 1
+                    print("→ Marked as SELECTED")
+                index += 1
+            elif command in ['r', 'remove']:
+                if result['selected']:
+                    result['selected'] = False
+                    changes_made += 1
+                    print("→ Marked as EXCLUDED")
+                index += 1
+            elif command in ['s', 'skip']:
+                index += 1
+            elif command in ['q', 'quit']:
+                break
+            else:
+                print("Invalid command. Use k/r/s/q")
+        
+        print(f"\n✓ Review complete. {changes_made} changes made.")
+    
+    def _export_text_selection(self, analysis: Dict, output_dir: Path):
+        """Export selected entries to new metadata"""
+        import csv
+        
+        results = analysis["results"]
+        selected = [(f, r) for f, r in results.items() if r["selected"]]
+        
+        if not selected:
+            print("❌ No entries selected!")
+            return
+        
+        # Create output directory
+        output_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Write metadata
+        metadata_path = output_dir / "selected_metadata.csv"
+        
+        print(f"\n📝 Writing metadata: {metadata_path}")
+        with open(metadata_path, 'w', encoding='utf-8', newline='') as f:
+            writer = csv.writer(f, delimiter='|')
+            for file, result in selected:
+                writer.writerow([file, result["text"]])
+        
+        # Save selection info
+        selection_json = output_dir / "selection_info.json"
+        selection_data = {
+            "total_entries": len(results),
+            "selected_entries": len(selected),
+            "selection_rate": round(len(selected) / len(results) * 100, 1),
+            "files": [f for f, _ in selected]
+        }
+        
+        with open(selection_json, 'w', encoding='utf-8') as f:
+            json.dump(selection_data, f, indent=2)
+        
+        print(f"\n✅ Export complete: {output_dir}")
+        print(f"   Selected: {len(selected)} / {len(results)} entries")
+        print(f"   Selection rate: {selection_data['selection_rate']}%")
     
     def prepare_dataset_interactive(self):
         """Prepare dataset from audio files with user interaction"""

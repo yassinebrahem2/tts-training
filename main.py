@@ -41,6 +41,12 @@ def build_main_menu(orchestrator: PipelineOrchestrator) -> Menu:
             ),
             MenuOption(
                 key="4",
+                label="Filter/Curate Text Dataset",
+                description="Review and filter text quality (remove troll entries)",
+                action=orchestrator.curate_text_dataset
+            ),
+            MenuOption(
+                key="5",
                 label="Prepare Dataset",
                 description="Process audio into training dataset",
                 action=orchestrator.prepare_dataset_interactive

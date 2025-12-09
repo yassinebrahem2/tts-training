@@ -21,6 +21,7 @@
   "min_pause_for_split_sec": 0.3,
   "start_padding_ms": 50,
   "end_padding_ms": 90,
+  
   "whisperx": {
     "alignment_mode": "word",
     "language": "en",
@@ -37,6 +38,48 @@
     "temp_output_dir": "data/raw/concatenated",
     "cleanup_temp_files": false,
     "max_files_per_chunk": null
+  },
+  
+  "text_filtering": {
+    "enabled": true,
+    "quality_threshold": 0.5,
+    
+    "detection_thresholds": {
+      "word_repetition_max": 3,
+      "phrase_length": 2,
+      "phrase_repetition_max": 2,
+      "character_spam_min_length": 4,
+      "min_text_chars": 15,
+      "vowel_ratio_min": 0.2,
+      "vowel_ratio_max": 0.8,
+      "punctuation_ratio_max": 0.3,
+      "caps_ratio_max": 0.7
+    },
+    
+    "scoring_weights": {
+      "word_repetition": -0.4,
+      "phrase_repetition": -0.3,
+      "keyboard_mashing": -0.5,
+      "character_spam": -0.2,
+      "abnormal_vowel_ratio": -0.15,
+      "spam_per_flag": -0.1,
+      "low_effort_per_flag": -0.1
+    },
+    
+    "test_phrases": [
+      "test",
+      "testing",
+      "testing 123",
+      "test test",
+      "hello world",
+      "sample",
+      "example",
+      "this is a test",
+      "just testing",
+      "testing testing",
+      "test 123",
+      "AITA"
+    ]
   }
 }
 
