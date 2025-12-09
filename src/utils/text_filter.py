@@ -96,10 +96,25 @@ def detect_word_repetition(text: str, max_repeats: Optional[int] = None) -> Dict
     
     detected = max_consecutive > max_repeats
     
+    # Calculate exponential penalty based on repetition count
+    # 4-10 reps: 1x (light, like "the the the the")
+    # 11-20: 2x
+    # 21-50: 4x
+    # 51+: 8x (heavy spam)
+    penalty_multiplier = 1
+    if detected:
+        if max_consecutive > 50:
+            penalty_multiplier = 8
+        elif max_consecutive > 20:
+            penalty_multiplier = 4
+        elif max_consecutive > 10:
+            penalty_multiplier = 2
+    
     return {
         "detected": detected,
         "max_repeats": max_consecutive,
-        "pattern": repeated_word if detected else None
+        "pattern": repeated_word if detected else None,
+        "penalty_multiplier": penalty_multiplier if detected else 0
     }
 
 
@@ -176,10 +191,25 @@ def detect_phrase_repetition(text: str, phrase_length: Optional[int] = None, max
     
     detected = max_consecutive > max_repeats
     
+    # Calculate exponential penalty based on repetition count
+    # 3-5 reps: 1x (light, like "Yes sir! Yes sir! Yes sir!")
+    # 6-10: 2x
+    # 11-20: 4x
+    # 21+: 8x (heavy spam like "PIN SHALL RISE" x31)
+    penalty_multiplier = 1
+    if detected:
+        if max_consecutive > 20:
+            penalty_multiplier = 8
+        elif max_consecutive > 10:
+            penalty_multiplier = 4
+        elif max_consecutive > 5:
+            penalty_multiplier = 2
+    
     return {
         "detected": detected,
         "max_repeats": max_consecutive,
-        "pattern": repeated_phrase if detected else None
+        "pattern": repeated_phrase if detected else None,
+        "penalty_multiplier": penalty_multiplier if detected else 0
     }
 
 
@@ -625,9 +655,15 @@ def score_text_quality(text: str, verbose: bool = False) -> Dict:
     
     # Apply penalties based on config weights
     if word_rep["detected"]:
-        score += _get_weight("word_repetition", -0.4)
+        # Apply exponential penalty based on repetition count
+        base_weight = _get_weight("word_repetition", -0.4)
+        penalty = base_weight * word_rep["penalty_multiplier"]
+        score += penalty
     if phrase_rep["detected"]:
-        score += _get_weight("phrase_repetition", -0.3)
+        # Apply exponential penalty based on repetition count
+        base_weight = _get_weight("phrase_repetition", -0.3)
+        penalty = base_weight * phrase_rep["penalty_multiplier"]
+        score += penalty
     if keyboard["detected"]:
         # Apply exponential penalty based on pattern count
         base_weight = _get_weight("keyboard_mashing", -0.5)
