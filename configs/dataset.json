@@ -59,9 +59,9 @@
     
     "scoring_weights": {
       "word_repetition": -0.4,
-      "phrase_repetition": -0.3,
+      "phrase_repetition": -0.55,
       "keyboard_mashing": -0.5,
-      "character_spam": -0.2,
+      "character_spam": -0.55,
       "abnormal_vowel_ratio": -0.15,
       "spam_per_flag": -0.1,
       "low_effort_per_flag": -0.1,

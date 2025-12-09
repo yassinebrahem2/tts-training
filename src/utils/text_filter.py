@@ -205,8 +205,9 @@ def detect_character_spam(text: str, min_length: Optional[int] = None) -> Dict:
     if single_matches:
         patterns.extend([f"{char * min_length}+" for char in set(single_matches)])
     
-    # Two-char pattern (haha, lolo)
-    two_char_pattern = r'(.{2})\1{' + str(max(2, min_length // 2) - 1) + ',}'
+    # Two-char pattern (haha, lolo) - need at least 4 repetitions to avoid false positives
+    # This catches "hahahaha" (4x "ha") but not normal words like "ruining" ("in" appears 2x)
+    two_char_pattern = r'(.{2})\1{3,}'  # {3,} means 4 or more total occurrences
     two_matches = re.findall(two_char_pattern, text_to_check.lower())
     
     if two_matches:
@@ -461,7 +462,11 @@ def score_text_quality(text: str, verbose: bool = False) -> Dict:
         flags.append(f"phrase_repetition:{phrase_rep['pattern']}")
     
     if char_spam["detected"]:
-        flags.append("character_spam")
+        patterns = char_spam["patterns"]
+        if patterns:
+            flags.append(f"character_spam:{','.join(patterns[:3])}")  # Show first 3 patterns
+        else:
+            flags.append("character_spam")
     
     if keyboard["detected"]:
         # Include the detected pattern(s)
