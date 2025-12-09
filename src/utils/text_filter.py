@@ -57,6 +57,11 @@ def get_auto_exclude_forbidden() -> bool:
     return _CONFIG.get("auto_exclude_forbidden", False)
 
 
+def get_auto_exclude_zero_score() -> bool:
+    """Check if zero-score entries should be auto-excluded without review."""
+    return _CONFIG.get("auto_exclude_zero_score", False)
+
+
 def detect_word_repetition(text: str, max_repeats: Optional[int] = None) -> Dict:
     """
     Detect repeated words in text.

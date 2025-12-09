@@ -358,13 +358,18 @@ class PipelineOrchestrator:
         
         # Check if auto-exclude is enabled
         config = self.state.dataset_config.get("text_filtering", {})
-        auto_exclude = config.get("auto_exclude_forbidden", False)
-        if auto_exclude:
+        auto_exclude_forbidden = config.get("auto_exclude_forbidden", False)
+        auto_exclude_zero = config.get("auto_exclude_zero_score", False)
+        
+        if auto_exclude_forbidden:
             print("⚠️  Auto-exclude forbidden words: ENABLED")
+        if auto_exclude_zero:
+            print("⚠️  Auto-exclude zero-score entries: ENABLED")
         
         # Analyze each entry
         results = {}
-        auto_excluded_count = 0
+        auto_excluded_forbidden = 0
+        auto_excluded_zero_score = 0
         
         for entry in tqdm(entries, desc="Processing", unit="text"):
             file = entry["file"]
@@ -374,13 +379,16 @@ class PipelineOrchestrator:
             
             # Check if has forbidden words
             has_forbidden = any(flag.startswith("forbidden:") for flag in score_result["flags"])
+            is_zero_score = score_result["score"] == 0.0
             
-            # Auto-exclude if forbidden words found and auto_exclude is enabled
-            if auto_exclude and has_forbidden:
+            # Determine if auto-excluded
+            selected = score_result["passed"]
+            if auto_exclude_forbidden and has_forbidden:
                 selected = False
-                auto_excluded_count += 1
-            else:
-                selected = score_result["passed"]
+                auto_excluded_forbidden += 1
+            elif auto_exclude_zero and is_zero_score:
+                selected = False
+                auto_excluded_zero_score += 1
             
             results[file] = {
                 "text": text,
@@ -404,7 +412,8 @@ class PipelineOrchestrator:
             "failed": failed,
             "pass_rate": round(passed / len(results) * 100, 1),
             "avg_score": round(avg_score, 2),
-            "auto_excluded": auto_excluded_count if auto_exclude else 0,
+            "auto_excluded_forbidden": auto_excluded_forbidden,
+            "auto_excluded_zero_score": auto_excluded_zero_score,
             "results": results
         }
         
@@ -414,8 +423,10 @@ class PipelineOrchestrator:
         
         print(f"✓ Analysis saved: {output_path}")
         
-        if auto_excluded_count > 0:
-            print(f"🚫 Auto-excluded {auto_excluded_count} entries with forbidden words")
+        if auto_excluded_forbidden > 0:
+            print(f"🚫 Auto-excluded {auto_excluded_forbidden} entries with forbidden words")
+        if auto_excluded_zero_score > 0:
+            print(f"🚫 Auto-excluded {auto_excluded_zero_score} entries with zero score")
         
         return analysis
     
@@ -452,14 +463,27 @@ class PipelineOrchestrator:
         """Interactive review of text entries"""
         results = analysis["results"]
         
-        # Filter out auto-excluded entries (forbidden words with selected=False)
+        # Filter out auto-excluded entries (forbidden words OR zero score with selected=False)
         reviewable = {k: v for k, v in results.items() 
                       if not (v.get("selected") == False and 
-                             any(flag.startswith("forbidden:") for flag in v.get("flags", [])))}
+                             (any(flag.startswith("forbidden:") for flag in v.get("flags", [])) or
+                              v.get("score") == 0.0))}
         
         if len(reviewable) < len(results):
             auto_excluded = len(results) - len(reviewable)
-            print(f"\n🚫 Skipping {auto_excluded} auto-excluded entries (forbidden words)")
+            auto_excluded_forbidden = analysis.get("auto_excluded_forbidden", 0)
+            auto_excluded_zero = analysis.get("auto_excluded_zero_score", 0)
+            
+            exclusion_types = []
+            if auto_excluded_forbidden > 0:
+                exclusion_types.append(f"{auto_excluded_forbidden} forbidden words")
+            if auto_excluded_zero > 0:
+                exclusion_types.append(f"{auto_excluded_zero} zero-score")
+            
+            if exclusion_types:
+                print(f"\n🚫 Skipping {auto_excluded} auto-excluded entries ({', '.join(exclusion_types)})")
+            else:
+                print(f"\n🚫 Skipping {auto_excluded} auto-excluded entries")
         
         entries = list(reviewable.items())
         
