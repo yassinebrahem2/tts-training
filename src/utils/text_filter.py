@@ -198,12 +198,29 @@ def detect_character_spam(text: str, min_length: Optional[int] = None) -> Dict:
     # Pattern: same character or syllable repeated
     patterns = []
     
-    # Single character repetition (aaaa, !!!!!)  
+    # Single character repetition (aaaa, !!!!!)
+    # Allow short repeated digits in numbers (like 10000) but flag excessive spam (100+ chars)
     single_char_pattern = r'(.)\1{' + str(min_length - 1) + ',}'
     single_matches = re.findall(single_char_pattern, text_to_check.lower())
     
     if single_matches:
-        patterns.extend([f"{char * min_length}+" for char in set(single_matches)])
+        # Filter matches based on context
+        for char in set(single_matches):
+            if char.isdigit():
+                # Find all occurrences of this repeated digit
+                digit_pattern = re.escape(char * min_length)
+                occurrences = re.finditer(digit_pattern + r'+', text_to_check.lower())
+                
+                for match in occurrences:
+                    repeated_length = len(match.group())
+                    # Flag if excessively long (20+ repeated digits = spam)
+                    if repeated_length >= 20:
+                        patterns.append(f"{char * min_length}+")
+                        break
+                    # Skip if short enough to be legitimate (like "10000")
+            else:
+                # Non-digit characters: flag normally
+                patterns.append(f"{char * min_length}+")
     
     # Two-char pattern (haha, lolo) - need at least 4 repetitions to avoid false positives
     # This catches "hahahaha" (4x "ha") but not normal words like "ruining" ("in" appears 2x)

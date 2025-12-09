@@ -3,7 +3,13 @@
   "youtube_urls": [
     "https://youtu.be/cSE9X9lAf0I",
     "https://youtu.be/01JQXdfPzO4",
-    "https://youtu.be/7qZsSdVAkXY"
+    "https://youtu.be/7qZsSdVAkXY",
+    "https://youtu.be/P2w9ujTsTFs",
+    "https://youtu.be/9sFjgB6RAck",
+    "https://youtu.be/IPeFC631Zd4",
+    "https://youtu.be/6zqgvTZ6WEA",
+    "https://youtu.be/ytbyzDaW8vg"
+
   ],
   "raw_audio_dir": "data/raw",
   "dataset_path": "data/datasets/my_dataset",
