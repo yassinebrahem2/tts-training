@@ -217,7 +217,17 @@ def interactive_review(analysis: Dict):
         analysis: Analysis results
     """
     results = analysis["results"]
-    entries = list(results.items())
+    
+    # Filter to only reviewable entries (skip auto-excluded)
+    reviewable = {k: v for k, v in results.items() 
+                  if not (v.get("selected") == False and 
+                         any(flag.startswith("forbidden:") for flag in v["flags"]))}
+    
+    if len(reviewable) < len(results):
+        auto_excluded = len(results) - len(reviewable)
+        print(f"\n🚫 Skipping {auto_excluded} auto-excluded entries (forbidden words)")
+    
+    entries = list(reviewable.items())
     
     # Sort by score (lowest first for review)
     entries.sort(key=lambda x: x[1]["score"])

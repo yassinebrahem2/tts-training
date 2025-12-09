@@ -43,6 +43,7 @@
   "text_filtering": {
     "enabled": true,
     "quality_threshold": 0.5,
+    "auto_exclude_forbidden": true,
     
     "detection_thresholds": {
       "word_repetition_max": 3,

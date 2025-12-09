@@ -52,6 +52,11 @@ def _get_forbidden_words() -> List[str]:
     return _CONFIG.get("forbidden_words", [])
 
 
+def get_auto_exclude_forbidden() -> bool:
+    """Check if forbidden words should be auto-excluded without review."""
+    return _CONFIG.get("auto_exclude_forbidden", False)
+
+
 def detect_word_repetition(text: str, max_repeats: Optional[int] = None) -> Dict:
     """
     Detect repeated words in text.
