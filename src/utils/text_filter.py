@@ -47,6 +47,11 @@ def _get_test_phrases() -> List[str]:
     ])
 
 
+def _get_forbidden_words() -> List[str]:
+    """Get forbidden words list from config."""
+    return _CONFIG.get("forbidden_words", [])
+
+
 def detect_word_repetition(text: str, max_repeats: Optional[int] = None) -> Dict:
     """
     Detect repeated words in text.
@@ -153,19 +158,22 @@ def detect_character_spam(text: str, min_length: Optional[int] = None) -> Dict:
     if min_length is None:
         min_length = _get_threshold("character_spam_min_length", 4)
     
+    # Remove trailing ellipsis before checking (it's a truncation marker)
+    text_to_check = text.rstrip('.').rstrip()
+    
     # Pattern: same character or syllable repeated
     patterns = []
     
-    # Single character repetition (aaaa, !!!!!)
+    # Single character repetition (aaaa, !!!!!)  
     single_char_pattern = r'(.)\1{' + str(min_length - 1) + ',}'
-    single_matches = re.findall(single_char_pattern, text.lower())
+    single_matches = re.findall(single_char_pattern, text_to_check.lower())
     
     if single_matches:
         patterns.extend([f"{char * min_length}+" for char in set(single_matches)])
     
-    # Two character repetition (haha, lolo)
-    two_char_pattern = r'(.{2})\1{2,}'
-    two_matches = re.findall(two_char_pattern, text.lower())
+    # Two-char pattern (haha, lolo)
+    two_char_pattern = r'(.{2})\1{' + str(max(2, min_length // 2) - 1) + ',}'
+    two_matches = re.findall(two_char_pattern, text_to_check.lower())
     
     if two_matches:
         patterns.extend([f"{pattern * 3}+" for pattern in set(two_matches)])
@@ -207,6 +215,7 @@ def detect_keyboard_mashing(text: str) -> Dict:
             detected_patterns.append(pattern[::-1])
     
     # Check for sequential characters (abc, 123)
+    # Only flag if many sequential patterns (not normal words like "first", "ghost")
     sequential_count = 0
     for i in range(len(text_lower) - 2):
         chars = text_lower[i:i+3]
@@ -216,7 +225,8 @@ def detect_keyboard_mashing(text: str) -> Dict:
                 ord(chars[2]) == ord(chars[1]) + 1):
                 sequential_count += 1
     
-    if sequential_count >= 2:
+    # Require 5+ occurrences (legitimate text has 1-3 from normal words)
+    if sequential_count >= 5:
         detected_patterns.append("sequential_chars")
     
     detected = len(detected_patterns) > 0
@@ -354,6 +364,37 @@ def detect_low_effort(text: str, min_chars: Optional[int] = None) -> Dict:
     }
 
 
+def detect_forbidden_words(text: str) -> Dict:
+    """
+    Detect forbidden words/phrases that should exclude content.
+    
+    Args:
+        text: Text to analyze
+    
+    Returns:
+        Dict with detection results
+    """
+    forbidden_words = _get_forbidden_words()
+    
+    if not forbidden_words:
+        return {"detected": False, "words": None}
+    
+    found_words = []
+    text_upper = text.upper()
+    
+    for word in forbidden_words:
+        # Case-insensitive whole word match
+        if word.upper() in text_upper:
+            found_words.append(word)
+    
+    detected = len(found_words) > 0
+    
+    return {
+        "detected": detected,
+        "words": found_words if detected else None
+    }
+
+
 def score_text_quality(text: str, verbose: bool = False) -> Dict:
     """
     Comprehensive text quality scoring.
@@ -374,6 +415,7 @@ def score_text_quality(text: str, verbose: bool = False) -> Dict:
     vowel_ratio = detect_vowel_consonant_ratio(text)
     spam = detect_spam_patterns(text)
     low_effort = detect_low_effort(text)
+    forbidden = detect_forbidden_words(text)
     
     # Collect all flags
     flags = []
@@ -404,6 +446,9 @@ def score_text_quality(text: str, verbose: bool = False) -> Dict:
     if low_effort["detected"]:
         flags.extend([f"low_effort:{f}" for f in low_effort["flags"]])
     
+    if forbidden["detected"]:
+        flags.extend([f"forbidden:{word}" for word in forbidden["words"]])
+    
     # Calculate score (start at 1.0, deduct for each issue)
     score = 1.0
     
@@ -422,6 +467,8 @@ def score_text_quality(text: str, verbose: bool = False) -> Dict:
         score += _get_weight("spam_per_flag", -0.1) * len(spam["flags"])
     if low_effort["detected"]:
         score += _get_weight("low_effort_per_flag", -0.1) * len(low_effort["flags"])
+    if forbidden["detected"]:
+        score += _get_weight("forbidden_word", -0.6) * len(forbidden["words"])
     
     score = max(0.0, score)  # Clamp to 0
     

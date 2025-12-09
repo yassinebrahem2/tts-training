@@ -63,8 +63,13 @@
       "character_spam": -0.2,
       "abnormal_vowel_ratio": -0.15,
       "spam_per_flag": -0.1,
-      "low_effort_per_flag": -0.1
+      "low_effort_per_flag": -0.1,
+      "forbidden_word": -0.6
     },
+    
+    "forbidden_words": [
+      "AITA"
+    ],
     
     "test_phrases": [
       "test",
@@ -77,8 +82,7 @@
       "this is a test",
       "just testing",
       "testing testing",
-      "test 123",
-      "AITA"
+      "test 123"
     ]
   }
 }
