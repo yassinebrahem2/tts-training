@@ -46,3 +46,4 @@ requests==2.32.5
 click==8.3.0
 colorlog==6.10.1
 rich
+matplotlib

@@ -11,6 +11,9 @@ import json
 import io
 from pathlib import Path
 
+# Visualization utility (lazy-loads heavy deps)
+from src.utils.visualization import generate_waveform_images
+
 # Fix Windows console encoding
 if sys.platform == "win32":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
@@ -167,6 +170,35 @@ def main():
         
         # Step 3: Verify alignment
         verify_alignment(args.output_dir)
+
+        # Optional: generate waveform images for random samples (delegated)
+        gen_cfg = config.get("generate_waveforms", {}) if config_path.exists() else {}
+        try:
+            if gen_cfg.get("enabled", False):
+                # Collect candidate files (use returned chunk_files first)
+                files = list(chunk_files) if chunk_files else []
+                if not files:
+                    wavs_dir = Path(args.output_dir) / "wavs"
+                    files = [str(p) for p in wavs_dir.glob("*.wav")]
+
+                if not files:
+                    print("⚠️  Waveform generation requested but no chunk files found.")
+                else:
+                    sample_count = int(gen_cfg.get("sample_count", 10))
+                    out_dir = Path(args.output_dir) / gen_cfg.get("output_dir", "waveforms")
+                    dpi = int(gen_cfg.get("dpi", 100))
+                    sr = int(config.get("sample_rate", 22050))
+
+                    print(f"🔊 Generating up to {sample_count} waveform images -> {out_dir}")
+                    try:
+                        saved = generate_waveform_images(files, out_dir, sample_count=sample_count, sr=sr, dpi=dpi)
+                        print(f"✓ Saved {len(saved)} waveform images")
+                    except Exception as e:
+                        print(f"⚠️ Waveform generation failed: {e}")
+        except Exception:
+            # Don't fail the whole pipeline for waveform generation issues
+            import traceback
+            traceback.print_exc()
         
         print("\n" + "="*70)
         print("✅ DATASET PREPARATION COMPLETE!")

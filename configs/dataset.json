@@ -16,11 +16,11 @@
     "comma_max_length_ms": 8000
   },
   
-  "silence_thresh_db": -60,
+  "silence_thresh_db": -80,
   "min_silence_len_ms": 20,
   "min_pause_for_split_sec": 0.3,
-  "start_padding_ms": 50,
-  "end_padding_ms": 90,
+  "start_padding_ms": 100,
+  "end_padding_ms": 200,
   
   "whisperx": {
     "alignment_mode": "word",
@@ -87,6 +87,13 @@
       "testing testing",
       "test 123"
     ]
+  }
+  ,
+  "generate_waveforms": {
+    "enabled": false,
+    "sample_count": 10,
+    "output_dir": "waveforms",
+    "dpi": 100
   }
 }
 
